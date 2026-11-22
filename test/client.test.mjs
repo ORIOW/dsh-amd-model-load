@@ -1835,5 +1835,93 @@ await test('apply 入口日志打印将注册的两个 slot 与 row key（slots.
 
 //#endregion
 
+//#region 任务单 2026-11-23 · 积分余额显示（M8）
+console.log('\n# 任务单 2026-11-23 · 积分余额显示')
+
+/** 与 host balancePayload 同形的余额字段（数值为实测样本）。 */
+const BALANCE_OK = {
+  available: true,
+  used: 0.05462893567892024,
+  limit: 1,
+  remaining: 0.9453710643210798,
+  resetAt: '2026-11-23T16:00:00.000Z',
+  resetTime: '00:00',
+  updatedAt: new Date(2026, 9, 25, 17, 21, 0).getTime(),
+  stale: false,
+}
+
+await test('卡片余额行：available:true → 完整一行（used/limit/剩余/重置/更新于，3 位小数）', async () => {
+  const { text } = await renderCard(plugin, mini, { ok: true, value: catalogValue({ balance: BALANCE_OK }) })
+  assert.ok(
+    text.includes('今日已用 0.055 / 1.000 pts · 剩余 0.945 · 每日 00:00 重置 · 更新于 17:21'),
+    `实际：${text}`,
+  )
+})
+
+await test('卡片余额行：available:false / 字段缺失 / 数值残缺 → 整行不渲染（绝不编数字）', async () => {
+  const off = await renderCard(plugin, mini, {
+    ok: true,
+    value: catalogValue({ balance: { ...BALANCE_OK, available: false, reason: '未配置 API key' } }),
+  })
+  assert.ok(!off.text.includes('今日已用'), `available:false 应整行不渲染，实际：${off.text}`)
+
+  const absent = await renderCard(plugin, mini, { ok: true, value: catalogValue() })
+  assert.ok(!absent.text.includes('今日已用'), 'payload 没有 balance 字段时同样不渲染')
+
+  const broken = await renderCard(plugin, mini, {
+    ok: true,
+    value: catalogValue({ balance: { ...BALANCE_OK, used: NaN } }),
+  })
+  assert.ok(!broken.text.includes('今日已用'), '数值残缺（NaN）绝不渲染编造值')
+})
+
+await test('卡片余额行：summary 视图（行描述位）刻意不带余额', async () => {
+  const mountedRow = mount(plugin, { call: async () => ({ ok: true, value: catalogValue({ balance: BALANCE_OK }) }) })
+  const { spec, Component } = mountedRow.settings
+  const tree = await mini.render(Component, { ...spec.inject(), view: 'summary' })
+  const text = textOf(tree)
+  assert.ok(!text.includes('今日已用'), `summary 是单行摘要，不应渲染余额行，实际：${text}`)
+  mini.unmount()
+})
+
+await test('卡片余额行：stale 时挂「陈旧」标记（负载新鲜，只有余额一处）', async () => {
+  const { text } = await renderCard(plugin, mini, {
+    ok: true,
+    value: catalogValue({ balance: { ...BALANCE_OK, stale: true } }),
+  })
+  assert.ok(text.includes('今日已用'), '旧值仍要显示')
+  assert.ok(text.includes('陈旧'), '应有陈旧标记')
+})
+
+await test('模型行悬浮 title：余额段只加「今日积分剩 X pts」一句（Q8 定稿）', async () => {
+  const { nodes } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue({ balance: BALANCE_OK }) })
+  const badge = nodes.find((n) => n.type === 'span' && n.props.title !== undefined)
+  assert.ok(badge.props.title.includes('；今日积分剩 0.945 pts'), `实际：${badge.props.title}`)
+  // Q8：不带限额/重置/更新时间 —— 这三样只在卡片余额行出现
+  assert.ok(!badge.props.title.includes('1.000'), 'title 不带限额')
+  assert.ok(!badge.props.title.includes('重置'), 'title 不带重置时间')
+  assert.ok(badge.props.title.split('更新于').length === 2, 'title 只保留负载自己的那个更新时间')
+})
+
+await test('下架模型的 title 保持 WITHDRAWN_HINT 原文，不堆余额', async () => {
+  const { nodes } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue({ balance: BALANCE_OK }) }, {
+    model: { id: 'Not-In-Catalog', name: 'X' },
+  })
+  const chip = nodes.find((n) => n.type === 'span' && n.props.title === 'Token Factory 已不提供该模型，请检查 DSH 中的模型配置')
+  assert.ok(chip !== undefined, '下架提示的 title 必须是原文，不带余额尾段')
+})
+
+await test('plugin.balanceView 直驱：不可渲染一律 null（available:false / NaN / 缺字段）', () => {
+  assert.equal(plugin.balanceView({ balance: { ...BALANCE_OK, available: false } }), null)
+  assert.equal(plugin.balanceView({ balance: { ...BALANCE_OK, remaining: Infinity } }), null)
+  assert.equal(plugin.balanceView({ balance: null }), null)
+  assert.equal(plugin.balanceView(null), null)
+  const ok = plugin.balanceView({ balance: BALANCE_OK })
+  assert.equal(ok.remaining, '0.945')
+  assert.equal(ok.line.includes('更新于 17:21'), true)
+})
+
+//#endregion
+
 console.log(`\n${failed === 0 ? 'PASS' : 'FAIL'}  ${passed} passed, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)

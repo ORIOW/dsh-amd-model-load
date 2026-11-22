@@ -189,6 +189,11 @@ try {
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 const FULL_CATALOG = JSON.parse(readFileSync(join(FIXTURES, 'full-catalog.json'), 'utf8'))
 const LOAD_FIXTURE = JSON.parse(readFileSync(join(FIXTURES, 'load.json'), 'utf8'))
+const BALANCE_FIXTURE = JSON.parse(readFileSync(join(FIXTURES, 'balance-usage.json'), 'utf8'))
+
+/** 假凭据：只在断言里看前缀，绝不回显完整值。 */
+const FAKE_KEY = 'rc-fake0000000000000000000000000000000000000000'
+const FAKE_RESOLVE_KEY = async () => ({ value: FAKE_KEY, source: 'file' })
 
 const OFFLINE_FETCH = async (url) => {
   if (url.includes('section=dedicated')) {
@@ -196,6 +201,10 @@ const OFFLINE_FETCH = async (url) => {
   }
   if (url.includes('tokenfactory/load')) {
     return { ok: true, status: 200, json: async () => LOAD_FIXTURE }
+  }
+  // M8：余额端点（API key 鉴权面）——固定返回实测形状的 fixture。
+  if (url.includes('/api/v1/usage')) {
+    return { ok: true, status: 200, json: async () => BALANCE_FIXTURE }
   }
   return { ok: false, status: 404, json: async () => ({}) }
 }
@@ -207,7 +216,7 @@ await test('inject 保持为空数组（M0 已验证 inject=[] 能加载）', ()
   assert.deepEqual(mod.inject, [])
 })
 
-await test('Config 七个字段且默认值正确（M3 把 pollMs 改成 10 分钟）', () => {
+await test('Config 九个字段且默认值正确（M3 把 pollMs 改成 10 分钟；M8 加余额两项）', () => {
   const cfg = mod.Config
   assert.ok(cfg, 'Config 应存在')
   // 用户明确要求：轮询间隔 10 分钟
@@ -221,6 +230,9 @@ await test('Config 七个字段且默认值正确（M3 把 pollMs 改成 10 分�
   assert.equal(cfg({}).catalogUrl, 'https://developer.amd.com.cn/radeon/api/tokenfactory/bootstrap?section=dedicated')
   assert.equal(cfg({}).catalogFallbackUrl, 'https://developer.amd.com.cn/radeon/api/tokenfactory/bootstrap?directory=true')
   assert.equal(cfg({}).catalogTimeoutMs, 20_000)
+  // M8 余额：10 分钟（与 load 同节拍）+ Bearer 鉴权面端点（实测 200）
+  assert.equal(cfg({}).balancePollMs, 600_000)
+  assert.equal(cfg({}).balanceUrl, 'https://developer.amd.com.cn/radeon/api/v1/usage')
 })
 
 await test('apply 用 ctx.inject([...]) 延迟注册，不直接 ctx.get', () => {
@@ -256,11 +268,13 @@ await test('dispose 摘掉路由并停表', () => {
 //#region handler 契约
 section('handler 返回结构')
 
-/** 建一个装配好、且已注入一份成功快照的环境。 */
+/** 建一个装配好、且已注入一份成功快照的环境（M8 起带余额凭据与余额 fixture）。 */
 async function mounted() {
   const fake = fakeCtx()
-  mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
+  mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH, resolveKeyImpl: FAKE_RESOLVE_KEY })
   const scope = fake.flushInject()
+  // 放行启动期那次立即拉取（load/catalog/balance 都是异步微任务链），让后续断言确定性成立。
+  await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
   return { fake, scope, handler }
 }
@@ -297,9 +311,10 @@ await test('refresh 端点：强制刷一次后返回 ok:true', async () => {
   assert.equal(result.ok, true)
   // M3 起 refresh 同时刷负载与目录，返回 catalog 形状（含 groups）——
   // 因为设置页只消费 catalog，手动刷新必须让它看到新数据。
+  // M8 起 value 再加 balance（余额快照，available:true/false 两态）。
   assert.deepEqual(
     Object.keys(result.value).sort(),
-    ['error', 'groups', 'loadStale', 'loadTs', 'source', 'stale', 'ts'],
+    ['balance', 'error', 'groups', 'loadStale', 'loadTs', 'source', 'stale', 'ts'],
   )
   fake.disposeAll()
 })
@@ -315,7 +330,12 @@ await test('catalog 端点：返回分组结果，5 组 15 个模型、顺序与
   const value = result.value
   assert.deepEqual(
     Object.keys(value).sort(),
-    ['error', 'groups', 'loadStale', 'loadTs', 'source', 'stale', 'ts'],
+    ['balance', 'error', 'groups', 'loadStale', 'loadTs', 'source', 'stale', 'ts'],
+  )
+  // M8：balance 是 catalog payload 的一部分（client 不再发第二条 RPC）
+  assert.deepEqual(
+    Object.keys(value.balance).sort(),
+    ['available', 'limit', 'remaining', 'resetAt', 'resetTime', 'stale', 'updatedAt', 'used'],
   )
   assert.equal(value.groups.length, 5)
   assert.deepEqual(
@@ -450,6 +470,149 @@ await test('refresh 端点：同时刷负载与目录，返回 catalog 形状', 
   assert.equal(result.value.groups.length, 5)
   fake.disposeAll()
 })
+
+//#region M8：余额并入 catalog payload
+section('M8 余额（balance 字段）')
+
+await test('catalog payload.balance available:true：字段齐全、resetTime 按时区换算、不陈旧', async () => {
+  const { fake, handler } = await mounted()
+  const res = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
+  const balance = parseResult(res).result.value.balance
+  assert.equal(balance.available, true)
+  assert.equal(balance.used, BALANCE_FIXTURE.daily_cost_used_usd)
+  assert.equal(balance.limit, BALANCE_FIXTURE.daily_cost_limit_usd)
+  assert.equal(balance.remaining, BALANCE_FIXTURE.daily_cost_remaining_usd)
+  assert.equal(balance.resetAt, BALANCE_FIXTURE.daily_reset_at)
+  // daily_reset_at 是 16:00Z，Asia/Shanghai → 00:00（网页语义「每日 00:00 重置」）
+  assert.equal(balance.resetTime, '00:00')
+  assert.equal(typeof balance.updatedAt, 'number')
+  assert.equal(balance.stale, false, '启动立即拉取后不应陈旧')
+  fake.disposeAll()
+})
+
+await test('凭据缺席（deps 不带 resolveKeyImpl）→ available:false + 不碰余额端点', async () => {
+  const usageCalls = []
+  const fake = fakeCtx()
+  // 环境消毒：本功能消费的正是 AMD_API_KEY，手动验证期间很容易把它 export 在 shell 里；
+  // 若不删掉，默认 resolveKey 会从 env 捡到 key，本用例的两条断言都会翻车。finally 恢复。
+  const hadEnvKey = Object.prototype.hasOwnProperty.call(process.env, 'AMD_API_KEY')
+  const savedEnvKey = process.env.AMD_API_KEY
+  delete process.env.AMD_API_KEY
+  try {
+    mod.apply(
+      fake.ctx,
+      { pollMs: 0, catalogPollMs: 0 },
+      {
+        fetchImpl: async (url) => {
+          if (url.includes('/api/v1/usage')) usageCalls.push(url)
+          return OFFLINE_FETCH(url)
+        },
+        // 不传 resolveKeyImpl，也不让默认实现从环境里捡到 key：假 ctx.get 返回 undefined，
+        // 环境变量已消毒 —— 默认路径应判定「未配置」。
+      },
+    )
+  } finally {
+    if (hadEnvKey) process.env.AMD_API_KEY = savedEnvKey
+  }
+  fake.flushInject()
+  fake.flushInject()
+  await new Promise((resolve) => setImmediate(resolve))
+  const handler = fake.registrations[0].handler
+  const res = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
+  const balance = parseResult(res).result.value.balance
+  assert.equal(balance.available, false, '无 key → available:false')
+  assert.equal(balance.reason, '未配置 API key')
+  assert.equal(usageCalls.length, 0, '没 key 就不该发请求（无谓的 401 只是噪音）')
+  fake.disposeAll()
+})
+
+await test('凭据服务存在时走默认 resolveKey 路径（ctx.get 注入假服务）', async () => {
+  const fake = fakeCtx()
+  let resolved = 0
+  fake.ctx.get = (name) => {
+    if (name !== 'credentials') return undefined
+    return {
+      resolve: async (ref) => {
+        assert.equal(ref, 'AMD_API_KEY', '引用名必须是 providers.amd.apiKeyEnv 的那个')
+        resolved += 1
+        return { value: FAKE_KEY, source: 'file' }
+      },
+    }
+  }
+  const usageCalls = []
+  mod.apply(
+    fake.ctx,
+    { pollMs: 0, catalogPollMs: 0 },
+    {
+      fetchImpl: async (url) => {
+        if (url.includes('/api/v1/usage')) usageCalls.push(url)
+        return OFFLINE_FETCH(url)
+      },
+    },
+  )
+  fake.flushInject()
+  await new Promise((resolve) => setImmediate(resolve))
+  const handler = fake.registrations[0].handler
+  const res = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
+  const balance = parseResult(res).result.value.balance
+  assert.ok(resolved > 0, '默认路径应经过 credentials.resolve')
+  assert.equal(balance.available, true)
+  assert.equal(usageCalls.length, 1, '启动立即拉一次')
+  fake.disposeAll()
+})
+
+await test('余额失败保留旧值：先成功后 500 → available:true + 旧数值 + error 只在日志', async () => {
+  let round = 0
+  const fake = fakeCtx()
+  mod.apply(
+    fake.ctx,
+    { pollMs: 0, catalogPollMs: 0, balancePollMs: 0 },
+    {
+      fetchImpl: async (url) => {
+        if (url.includes('/api/v1/usage')) {
+          round += 1
+          return round === 1
+            ? { ok: true, status: 200, json: async () => BALANCE_FIXTURE }
+            : { ok: false, status: 500, json: async () => ({}) }
+        }
+        return OFFLINE_FETCH(url)
+      },
+      resolveKeyImpl: FAKE_RESOLVE_KEY,
+    },
+  )
+  fake.flushInject()
+  await new Promise((resolve) => setImmediate(resolve))
+  const handler = fake.registrations[0].handler
+  const first = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), first)
+  const good = parseResult(first).result.value.balance
+  assert.equal(good.available, true)
+
+  // 手动刷新触发第二次拉取（这次失败）——payload 仍返回旧值
+  const second = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), second)
+  const kept = parseResult(second).result.value.balance
+  assert.equal(kept.available, true, '失败必须保留旧值（available 不翻面）')
+  assert.equal(kept.used, good.used, 'used 保持上一次成功值')
+  assert.equal(kept.remaining, good.remaining)
+  assert.equal(kept.updatedAt, good.updatedAt, 'updatedAt 不前进 → client 端由 isStale 标陈旧')
+  fake.disposeAll()
+})
+
+await test('凭据纪律：key 绝不出现在 RPC payload / 信封 / 任何回传字节里', async () => {
+  const { fake, handler } = await mounted()
+  for (const endpoint of ['load', 'catalog', 'refresh']) {
+    const res = fakeResponse()
+    await handler(rpcRequest('/dsh-amd-model-load', endpoint), res)
+    assert.ok(!res.body.includes(FAKE_KEY), `${endpoint} 的响应体不得含 key`)
+    assert.ok(!res.body.includes('Bearer'), `${endpoint} 的响应体不得含鉴权头形态`)
+  }
+  fake.disposeAll()
+})
+//#endregion
 
 await test('未知 method 不可能到达 handler（被 serve 的 endpoint 校验拦下）', async () => {
   const { fake, handler } = await mounted()

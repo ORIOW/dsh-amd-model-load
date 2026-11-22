@@ -57,10 +57,11 @@ A row always reads "status dot → model id → FREE badge → state text → pe
 | --- | --- |
 | Package page (`plugins.bundle.config`, key = `dsh-amd-model-load`) | Opening `Plugins → Installed → dsh-amd-model-load` renders the five-group card immediately (the host places it in the `data-plugin-config` section below the README document) |
 | Plugin-row config page (`plugins.row.config`, key `dsh-amd-model-load#amd-model-load`) | Groups models under `VLM / LLM / Decision / TTS / OCR`; sorts by ascending utilization (idlest first); reproduces AMD's own `FREE` badge styling; shows the last refresh time and flips to stale when the data ages out |
+| Credit balance (same card + model-row hover) | A dedicated line under the card header: `今日已用 0.055 / 1.000 pts · 剩余 0.945 · 每日 00:00 重置 · 更新于 20:15`; the model-row hover appends "今日积分剩 0.945 pts". Data comes from `GET /radeon/api/v1/usage` (Bearer key) — the key is the one already configured for the "radeon cloud" provider in DSH (`AMD_API_KEY`), **zero extra setup**; with no key configured the balance UI never appears. Failures keep the last good value and mark it stale |
 | Model selector (`conversation.input.model.label`) | Appends a load chip (status dot + percentage, full semantics available to hover and screen readers) to each AMD model's `option` row; **a model AMD no longer serves but that is still configured locally drops the percentage and shows a red hint, "Token Factory 已不提供该模型，请检查 DSH 中的模型配置"**; non-AMD rows, the collapsed trigger and the menu header stay untouched |
 | Compatibility | Does not swallow DeepSeek's official `1017` badge: the plugin registers at `priority: -1` and re-renders the official "model name + 1017" shape before appending its own badge |
 
-Polling cadence: **load every 10 minutes** (AMD's VLM/LLM models only produce tens of tokens per second, so finer polling buys nothing) and **catalog every 6 hours**.
+Polling cadence: **load every 10 minutes** (AMD's VLM/LLM models only produce tens of tokens per second, so finer polling buys nothing), **catalog every 6 hours**, and **balance every 10 minutes** (after the daily 00:00 reset the next refresh lands within 10 minutes).
 
 ## Installation
 
@@ -118,6 +119,8 @@ Every field has a default; you normally do not need to touch them. Overridable v
 | `catalogUrl` | `bootstrap?section=dedicated` | Preferred catalog endpoint (all 15 entries in one request) |
 | `catalogFallbackUrl` | `bootstrap?directory=true` | Fallback catalog endpoint (card list, then per-model detail) |
 | `catalogTimeoutMs` | `20000` | Catalog request timeout |
+| `balancePollMs` | `600000` | Balance polling interval (ms), 10 minutes; the next refresh lands within 10 minutes of the daily 00:00 reset |
+| `balanceUrl` | `radeon/api/v1/usage` | Balance endpoint (API-key surface, Bearer); the key is reused from DSH's `AMD_API_KEY` credential automatically |
 
 ## Data sources
 
@@ -132,7 +135,8 @@ Models are matched by the full id with the `model_gateway:` prefix stripped. Nev
 
 - **The config entry requires DSH Desktop ≥ 0.14.0 (embedded dsh ≥ 0.2.2-rc.1)**: `plugins.row.config` is a slot that 0.2.2-rc.1 introduced, and `slots.inject` silently waits on undeclared slots (no error, no log) — on older hosts the "Configure" button and the config page never appear, with nothing in the logs. v0.1.1 and earlier registered a settings page instead; this plugin **no longer registers a settings page, the config entry lives under Plugins → Installed → dsh-amd-model-load**.
 - **The "no longer offered" verdict is based on the most recent catalog fetch** (once at startup, then every `catalogPollMs`, 6 hours by default): after AMD retires a model the row hint shows up at the next catalog refresh — no reinstall needed. Conversely, a model AMD adds while the app is running can be flagged as retired until the next refresh; restarting clears it. When the catalog falls back to the built-in constants (`source=fallback`) the check is skipped entirely, so no false alarms.
-- **Only the 15 models in AMD's Public Free section** are covered; the 3 Dedicated models are intentionally excluded.
+- **The credit balance reflects the most recent fetch** (once at startup, then every `balancePollMs`, 10 minutes by default): failures keep the last good value and mark it stale instead of inventing numbers; with no radeon cloud key configured the balance UI never appears (no requests, no logs). The balance endpoint `/radeon/api/v1/usage` authenticates with the Bearer key referenced by DSH's `AMD_API_KEY` credential — it only ever lives in the host half's memory, never in the browser half, logs, or RPC payloads.
+- **Only AMD's Public Free section** is covered (the Dedicated MiniCPM models are intentionally excluded); the current model count is whatever the latest catalog fetch returned (12 measured on 2026-11-23; the 15-entry fixture is for offline tests only).
 - It depends on AMD's public endpoints, so an upstream change breaks it. The first load takes ~26 seconds — that is the endpoint, not the plugin.
 - If `dsh-reasoning-effort` **0.8.1 or earlier** is installed, the model-list badges will not appear: that version replaced the composer's model selector outright at `priority: -100` and never renders the `conversation.input.model.label` child slot, so even the official `1017` badge disappears. **Upstream fixed this in 0.9.0 by wrapping the native component.** The investigation is written up in [M4-UPSTREAM-FINDING.md](M4-UPSTREAM-FINDING.md).
 - **The collapsed model row (`placement: "trigger"`) is re-rendered very frequently by the host parent during streaming** (measured: ~8/s idle, 105–129/s while streaming). On that path this plugin only does one O(1) cached lookup and writes nothing during render; diagnostics are no longer reported per render either. The churn itself is host behaviour and out of scope here — see [M5-RENDER-CHURN.md](M5-RENDER-CHURN.md).
@@ -145,8 +149,9 @@ No build step, plain ESM. Tests use Node's built-in runner:
 ```sh
 node test/load-source.test.mjs   # 32 cases: normalisation, staleness, poller
 node test/catalog.test.mjs       # 50 cases: catalog parsing, grouping, sorting
-node test/client.test.mjs        # 82 cases: both slots, every render branch
-bash test/with-stub.sh           # 24 cases: host half (stubs schemastery, cleans up on exit)
+node test/balance-source.test.mjs # 16 cases: balance normalization, timezone math, credential rotation and degradation
+node test/client.test.mjs        # 95 cases: both slots, every render branch
+bash test/with-stub.sh           # 29 cases: host half (stubs schemastery, cleans up on exit)
 ```
 
 > The host suite must run through `bash test/with-stub.sh`: the plugin ships no dependencies, so a bare `node --test test/*.test.mjs` fails with `MODULE_NOT_FOUND` on `@deepseek-ai/schemastery`.

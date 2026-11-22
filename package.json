@@ -39,7 +39,7 @@
     "README.en.md"
   ],
   "scripts": {
-    "test": "node test/load-source.test.mjs && node test/catalog.test.mjs && node test/client.test.mjs && bash test/with-stub.sh",
+    "test": "node test/load-source.test.mjs && node test/catalog.test.mjs && node test/balance-source.test.mjs && node test/client.test.mjs && bash test/with-stub.sh",
     "prepublishOnly": "npm test"
   },
   "license": "MIT",
