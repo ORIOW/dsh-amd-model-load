@@ -72,8 +72,8 @@ function fakeCtx() {
     injects,
     registrations,
     logs,
-    /** 模拟 carrier 起来了，执行所有延迟注册回调。 */
-    flushInject() {
+    /** 模拟 carrier 起来了，执行所有延迟注册回调。overrides 可补充服务（如 credentials）。 */
+    flushInject(overrides = {}) {
       const scope = {
         connection: {
           requestRejection: () => undefined,
@@ -93,6 +93,7 @@ function fakeCtx() {
           effects.push({ label, disposer })
           return disposer
         },
+        ...overrides,
       }
       for (const { cb } of injects) cb(scope)
       return scope
@@ -238,8 +239,17 @@ await test('Config 九个字段且默认值正确（M3 把 pollMs 改成 10 分�
 await test('apply 用 ctx.inject([...]) 延迟注册，不直接 ctx.get', () => {
   const fake = fakeCtx()
   mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
-  assert.equal(fake.injects.length, 1, '应恰好有一次延迟注册')
-  assert.deepEqual(fake.injects[0].deps, ['connection', 'webServer'])
+  // 两次延迟注册：RPC 载体（connection+webServer）与 credentials 服务捕获（M8 余额凭据）。
+  // 顺序不做契约（内部实现自由），按 deps 各找到一条即可。
+  assert.equal(fake.injects.length, 2, '应恰好有两次延迟注册')
+  assert.deepEqual(
+    fake.injects.find((entry) => entry.deps[0] === 'connection').deps,
+    ['connection', 'webServer'],
+  )
+  assert.deepEqual(
+    fake.injects.find((entry) => entry.deps[0] === 'credentials').deps,
+    ['credentials'],
+  )
   // 未 flush 前不应有任何路由（证明没有在组合期硬注册）
   assert.equal(fake.registrations.length, 0)
   fake.disposeAll()
@@ -516,7 +526,6 @@ await test('凭据缺席（deps 不带 resolveKeyImpl）→ available:false + �
     if (hadEnvKey) process.env.AMD_API_KEY = savedEnvKey
   }
   fake.flushInject()
-  fake.flushInject()
   await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
   const res = fakeResponse()
@@ -528,19 +537,9 @@ await test('凭据缺席（deps 不带 resolveKeyImpl）→ available:false + �
   fake.disposeAll()
 })
 
-await test('凭据服务存在时走默认 resolveKey 路径（ctx.get 注入假服务）', async () => {
+await test('凭据服务存在时走默认 resolveKey 路径（组合期 inject 捕获的 scope.credentials）', async () => {
   const fake = fakeCtx()
   let resolved = 0
-  fake.ctx.get = (name) => {
-    if (name !== 'credentials') return undefined
-    return {
-      resolve: async (ref) => {
-        assert.equal(ref, 'AMD_API_KEY', '引用名必须是 providers.amd.apiKeyEnv 的那个')
-        resolved += 1
-        return { value: FAKE_KEY, source: 'file' }
-      },
-    }
-  }
   const usageCalls = []
   mod.apply(
     fake.ctx,
@@ -552,15 +551,43 @@ await test('凭据服务存在时走默认 resolveKey 路径（ctx.get 注入假
       },
     },
   )
-  fake.flushInject()
+  // flushInject 注入 credentials 服务：主路径是组合期捕获的 scope.credentials，不经过 ctx.get。
+  // 注意时序：fake 的 ctx.effect 在 apply 时就跑了 start() 的首次拉取（此时服务尚未注入，
+  // 该轮按未配置跳过）；flush 之后走 refresh 端点重新拉取 —— 服务已捕获，必须命中。
+  fake.flushInject({
+    credentials: {
+      resolve: async (ref) => {
+        assert.equal(ref, 'AMD_API_KEY', '引用名必须是 providers.amd.apiKeyEnv 的那个')
+        resolved += 1
+        return { value: FAKE_KEY, source: 'file' }
+      },
+    },
+  })
+  const handler = fake.registrations[0].handler
+  const res = fakeResponse()
+  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), res)
+  assert.equal(parseResult(res).result.ok, true)
+  const balance = parseResult(res).result.value.balance
+  assert.ok(resolved > 0, '默认路径应经过注入捕获的 credentials.resolve')
+  assert.equal(balance.available, true)
+  assert.equal(balance.used, BALANCE_FIXTURE.daily_cost_used_usd)
+  fake.disposeAll()
+})
+
+await test('注入的 credentials 缺席时 ctx.get 兜底仍可用（旧宿主形态）', async () => {
+  const fake = fakeCtx()
+  fake.ctx.get = (name) => {
+    if (name !== 'credentials') return undefined
+    return { resolve: async () => ({ value: FAKE_KEY, source: 'env' }) }
+  }
+  mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
+  fake.flushInject() // scope 无 credentials → 注入捕获为 null → 轮询期走 ctx.get 兜底
   await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
   const res = fakeResponse()
   await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
   const balance = parseResult(res).result.value.balance
-  assert.ok(resolved > 0, '默认路径应经过 credentials.resolve')
-  assert.equal(balance.available, true)
-  assert.equal(usageCalls.length, 1, '启动立即拉一次')
+  assert.equal(balance.available, true, 'ctx.get 兜底路径应能取到 key')
   fake.disposeAll()
 })
 
