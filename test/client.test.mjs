@@ -1202,17 +1202,54 @@ await test('有负载数据 → 状态点形状与颜色跟随 state（busy：�
   assert.ok(String(dot.boxShadow).includes('#b45309'), `环色应含 accent，实际：${dot.boxShadow}`)
 })
 
-await test('查不到该模型 → 虚线环点（不填色）+ 「—」', async () => {
+await test('目录里没有该模型 → 显示「已不提供」警告，不再给百分比', async () => {
   const { nodes, text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
     model: { id: 'Not-In-Catalog', name: 'Not In Catalog' },
   })
   assert.ok(text.includes('Not In Catalog'), '模型名仍要显示')
-  assert.ok(text.includes('—'), `应显示破折号，实际：${text}`)
-  const dot = statusDots(nodes)[0].props.style
-  // M5 起「无数据」是形状编码：透明底 + 1px dashed 虚线环（原「灰点 #9ca3af」断言按新形态改写，意图不变：无数据可辨）。
-  assert.equal(dot.background, 'transparent', '无数据点不填色')
-  assert.ok(String(dot.border).includes('dashed'), `应是虚线环，实际：${dot.border}`)
-  assert.ok(String(dot.border).includes('#6b7280'), `环色应来自 unknown accent #6b7280，实际：${dot.border}`)
+  assert.ok(
+    text.includes('Token Factory 已不提供该模型，请检查 DSH 中的模型配置'),
+    `应显示下架提示，实际：${text}`,
+  )
+  // 关键：不是「暂时没有读数」的破折号，也不是任何百分比。
+  assert.ok(!text.includes('—'), `下架模型不应再有破折号占位，实际：${text}`)
+  assert.ok(!text.includes('%'), `下架模型不应再显示百分比，实际：${text}`)
+  assert.equal(statusDots(nodes).length, 0, '下架模型不应有状态点')
+})
+
+await test('下架提示：全文进 title 与 aria-label（视觉上被省略号截断时仍可读全）', async () => {
+  const { nodes } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
+    model: { id: 'Qwen3.8-Flash-Next-removed', name: '已下架模型' },
+  })
+  const hint = nodes.find(
+    (n) => n.type === 'span' && n.props.title === 'Token Factory 已不提供该模型，请检查 DSH 中的模型配置',
+  )
+  assert.ok(hint !== undefined, '应有带完整提示文案的 span')
+  assert.equal(hint.props['aria-label'], hint.props.title, 'aria-label 必须与 title 同文')
+})
+
+await test('目录回退到内置常量（source=fallback）时不下「已下架」结论', async () => {
+  const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue({ source: 'fallback' }) }, {
+    model: { id: 'Not-In-Catalog', name: 'X' },
+  })
+  assert.ok(!text.includes('已不提供'), `fallback 不是上游当前列表，不应判下架，实际：${text}`)
+  assert.ok(text.includes('—'), '仍应显示无读数占位')
+})
+
+await test('目录为空数组时不下结论（不知道 ≠ 已下架）', async () => {
+  const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue({ groups: [] }) }, {
+    model: { id: 'Not-In-Catalog', name: 'X' },
+  })
+  assert.ok(!text.includes('已不提供'), `空目录不应判下架，实际：${text}`)
+  assert.ok(text.includes('—'))
+})
+
+await test('model.id 带 model_gateway: 前缀时按同一口径命中（不误判下架）', async () => {
+  const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
+    model: { id: 'model_gateway:Qwen3.8-27B', name: 'Qwen3.8-27B' },
+  })
+  assert.ok(!text.includes('已不提供'), `带前缀不应误判为下架，实际：${text}`)
+  assert.ok(text.includes('20.1%'), `归一化后应正常显示读数，实际：${text}`)
 })
 
 await test('查到了但 hasLoad 为 false → 虚线环点 + 「—」', async () => {
@@ -1263,7 +1300,7 @@ await test('title 带状态中文与时间；无数据时 title 仍可读', asyn
   assert.ok(badge.props.title.includes('17:20'), '应带更新时间')
 
   const noData = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
-    model: { id: 'Not-In-Catalog', name: 'X' },
+    model: { id: 'MiniCPM-V-4.7-1B', name: 'X' },
   })
   const noDataBadge = noData.nodes.find((n) => n.type === 'span' && n.props.title !== undefined)
   assert.ok(noDataBadge.props.title.includes('无数据'), `实际：${noDataBadge.props.title}`)
