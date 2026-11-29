@@ -1222,10 +1222,17 @@ await test('下架提示：全文进 title 与 aria-label（视觉上被省略�
     model: { id: 'Qwen3.8-Flash-Next-removed', name: '已下架模型' },
   })
   const hint = nodes.find(
-    (n) => n.type === 'span' && n.props.title === 'Token Factory 已不提供该模型，请检查 DSH 中的模型配置',
+    (n) => n.type === 'span' && n.props['aria-label'] === 'Token Factory 已不提供该模型，请检查 DSH 中的模型配置',
   )
-  assert.ok(hint !== undefined, '应有带完整提示文案的 span')
-  assert.equal(hint.props['aria-label'], hint.props.title, 'aria-label 必须与 title 同文')
+  assert.ok(hint !== undefined, '应有带 aria-label 的提示 span')
+  assert.equal(hint.props.title, 'Token Factory 已不提供该模型，请检查 DSH 中的模型配置', 'aria-label 必须与 title 同文')
+  // 宿主模型行按钮自带 title=model.name（asar model-selection.client.js），原生 tooltip 取
+  // 最近带 title 的祖先 —— 只挂在 chip 上时，停在模型名上看到的仍是模型名。所以最外层
+  // 标签 span 也必须带同一段文案，把「名称 + 提示」整段变成悬浮承载面。
+  const labelSpan = nodes.find(
+    (n) => n.type === 'span' && n !== hint && n.props.title === hint.props.title,
+  )
+  assert.ok(labelSpan !== undefined, '最外层标签 span 也要带同一段 title，否则悬浮模型名看不到提示')
 })
 
 await test('目录回退到内置常量（source=fallback）时不下「已下架」结论', async () => {
@@ -1304,6 +1311,23 @@ await test('title 带状态中文与时间；无数据时 title 仍可读', asyn
   })
   const noDataBadge = noData.nodes.find((n) => n.type === 'span' && n.props.title !== undefined)
   assert.ok(noDataBadge.props.title.includes('无数据'), `实际：${noDataBadge.props.title}`)
+})
+
+await test('悬浮承载面覆盖「模型名 + chip」：最外层标签 span 也带同一段 title', async () => {
+  const { nodes } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() })
+  const titled = nodes.filter((n) => n.type === 'span' && n.props.title !== undefined)
+  assert.equal(titled.length, 2, `应有 2 个带 title 的 span（外层标签 + chip），实际：${titled.length}`)
+  const chip = titled.find((n) => n.props.role === 'img')
+  const label = titled.find((n) => n !== chip)
+  assert.ok(chip !== undefined && label !== undefined, 'chip 与外层标签都要在')
+  assert.equal(label.props.title, chip.props.title, '整段标签与 chip 的悬浮文案必须一致')
+  assert.equal(label.props['aria-label'], undefined, '外层只做悬浮承载，不抢读屏语义')
+  // 渲染器的子节点在 node.children（见本文件 createElement 的 __el 形状），不在 props 里。
+  const children = label.children ?? []
+  const nestedChip = children.find((c) => c !== null && typeof c === 'object' && c.props && c.props.role === 'img')
+  assert.ok(nestedChip !== undefined, 'chip 必须在外层标签内部，否则悬浮区域被切成两块')
+  const name = children.find((c) => typeof c === 'string')
+  assert.ok(name !== undefined && name.length > 0, '外层标签里还要有模型名文本，悬浮模型名才能看到文案')
 })
 
 await test('徽章不显示 FREE 字样（列表行只要点 + 百分比）', async () => {
