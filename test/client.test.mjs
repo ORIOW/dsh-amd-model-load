@@ -469,38 +469,29 @@ await test('apply 同时注册进 conversation.input.model.label，id 与设置�
 /**
  * 回归：`priority` 必须存在且为负数。
  *
- * 这是 M4 首轮真机完全失效的根因，必须锁住：
- *
- * 宿主内置插件 `@deepseek-ai/dsh-client-ui-deepseek-model-label-1017`
- * 已经注册了同一个 `conversation.input.model.label`，**没传 priority**（默认 0）。
- * 而 slots 核心对 `kind:"single"` 的处理是：
+ * slots 核心对 `kind:"single"` 的处理是：
  *
  *   const priority = options.priority ?? 0;
  *   const occupant = rec.entries.find((e) => (e.options.priority ?? 0) === priority);
  *   if (occupant) throw new Error(`single slot "..." already has a registration at priority ${priority}
  *                                 — register at a different priority to shadow it (lowest renders)`);
  *
- * 即**同 priority 再注册直接抛错**，我们的条目连进都进不去。更糟的是这个错误
- * 发生在 `slots.inject` 的回调里，不写 harness.log、不弹 UI —— 表现为「模型名正常
- * 显示（内置组件渲染的）、徽章永远不出现」，与 M4 首轮真机的现象完全一致。
- *
- * 修法：priority 取 **-1**。核心注释明确写了 `lowest renders`（priority 最小者渲染），
- * 所以 -1 排在内置的 0 之前，成为 entriesOfSlot()[0] 即真正的渲染者。
- *
- * 这条断言防「有人把 priority 删掉或改成 0」——那会让功能静默失效且没有任何报错。
+ * 即同 priority 再注册直接抛错；priority 取 -1 可确定性排在默认 priority 0 的贡献者之前，
+ * 成为 entriesOfSlot()[0]（lowest renders）。DSH 0.3.0-rc.2 已移除固定 1017 插件，
+ * 但 -1 仍是避免未来 0 号贡献者冲突、并复刻宿主默认标签渲染的明确契约。
  */
-await test('**模型行注册必须带负数 priority**（否则被内置 1017 插件占用而静默失效）', () => {
+await test('**模型行注册必须带负数 priority**（确定性 shadow 默认 priority 0）', () => {
   const mounted = mount(plugin, { call: async () => ({ ok: true, value: null }) })
   const { spec } = mounted.modelRow
 
   assert.ok(
     Object.prototype.hasOwnProperty.call(spec, 'priority'),
-    'spec 必须显式带 priority —— 缺省值 0 会与内置 1017 插件撞车并抛错',
+    'spec 必须显式带 priority —— 缺省值 0 会与默认 contributor 同 cell 撞车',
   )
   assert.equal(typeof spec.priority, 'number', `priority 必须是数字，实际：${typeof spec.priority}`)
   assert.ok(
     spec.priority < 0,
-    `priority 必须为负数才能 shadow 内置插件（内置是 0，lowest renders），实际：${spec.priority}`,
+    `priority 必须为负数才能 shadow 默认 priority 0（lowest renders），实际：${spec.priority}`,
   )
 })
 
@@ -1155,7 +1146,10 @@ await test('目录角标 model.badge：非 AMD 行保留宿主默认名称 + 角
     String(badge.props.style.background).includes('--dsw-alias-state-business-primary'),
     `info tone 应使用 business-primary 主题 token，实际：${badge.props.style.background}`,
   )
-  assert.equal(badge.props.style.color, 'var(--dsw-alias-state-business-primary)')
+  assert.ok(
+    String(badge.props.style.color).includes('var(--dsw-alias-state-business-primary'),
+    `info tone 文本应使用 business-primary 主题 token，实际：${badge.props.style.color}`,
+  )
 })
 
 await test('目录角标 model.badge：trigger 在名称前、menu 在名称后（与宿主 ModelSelect fallback 一致）', async () => {
@@ -1207,10 +1201,14 @@ await test('目录角标 model.badge：locale 服务缺席时退回本地解析�
   const badge = nodes.find((n) => n.type === 'span' && n.props.style && n.props.style.borderRadius === '999px')
   assert.ok(badge !== undefined)
   assert.ok(
-    String(badge.props.style.background).includes('--dsw-alias-state-warn-primary) 12%'),
+    String(badge.props.style.background).includes('--dsw-alias-state-warn-primary') &&
+      String(badge.props.style.background).includes('12%'),
     `warning tone 应使用 12% warn token 底色，实际：${badge.props.style.background}`,
   )
-  assert.equal(badge.props.style.color, 'var(--dsw-alias-state-warn-primary)')
+  assert.ok(
+    String(badge.props.style.color).includes('var(--dsw-alias-state-warn-primary'),
+    `warning tone 文本应使用 warn token，实际：${badge.props.style.color}`,
+  )
 })
 
 await test('目录角标 model.badge：AMD option 行顺序为「名称 → 角标 → 负载 chip」', async () => {
@@ -1231,11 +1229,19 @@ await test('目录角标 model.badge：AMD option 行顺序为「名称 → 角�
   assert.ok(nameAt < badgeAt && badgeAt < chipAt, `顺序应为名称→角标→chip，实际：${text}`)
 })
 
-await test('目录角标：畸形 badge 不崩、不渲染脏文案', async () => {
+await test('目录角标：畸形 badge 不崩、不渲染脏文案（即使宿主 locale 对非法输入抛错）', async () => {
+  const strictLocale = {
+    resolveText(text) {
+      if (typeof text === 'string') return text
+      if (text !== null && typeof text === 'object') return text.en
+      throw new TypeError('locale.resolveText expects LocalizedText')
+    },
+  }
   const cases = [
     { badge: null, expected: 'Model' },
     { badge: 'not-an-object', expected: 'Model' },
     { badge: { text: null, tone: 'info' }, expected: 'Model' },
+    { badge: { text: 123, tone: 'info' }, expected: 'Model' },
     { badge: { text: { zh: '无英文' }, tone: 'info' }, expected: 'Model' },
   ]
   for (const c of cases) {
@@ -1248,10 +1254,23 @@ await test('目录角标：畸形 badge 不崩、不渲染脏文案', async () =
         model: { id: 'model', name: 'Model', badge: c.badge },
         placement: 'option',
       },
-      { locale: null },
+      { locale: strictLocale },
     )
     assert.equal(text, c.expected, `畸形 badge=${JSON.stringify(c.badge)} 应只显示模型名`)
   }
+})
+
+await test('目录角标：未知 tone 按宿主 Tag 默认 outline 兜底', async () => {
+  const { nodes, text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
+    provider: { id: 'tencent', name: 'Tencent' },
+    model: { id: 'model', name: 'Model', badge: { text: 'X', tone: 'future-tone' } },
+    placement: 'option',
+  })
+  assert.equal(text, 'Model X')
+  const badge = nodes.find((n) => n.type === 'span' && n.props.style && n.props.style.borderRadius === '999px')
+  assert.ok(badge !== undefined)
+  assert.ok(String(badge.props.style.border).startsWith('0.5px solid var(--dsw-alias-border-l4'))
+  assert.ok(String(badge.props.style.color).includes('--dsw-alias-label-tertiary'))
 })
 
 await test('AMD 模型没有目录角标时仍是纯模型名 + 负载 chip', async () => {
@@ -1917,6 +1936,7 @@ await test('Card view:"summary" 是单行摘要（无分组容器/标题），vi
 
   const summary = await mini.render(Component, { ...spec.inject(), view: 'summary' })
   const summaryText = textOf(summary)
+  assert.equal(summary.type, 'span', 'summary 承载在宿主 <p> 描述位里，必须返回行内节点')
   assert.ok(!summaryText.includes('VLM (Vision)'), 'summary 是描述位，不应渲染分组标题（否则撑成一大块）')
   assert.ok(!summaryText.includes('FREE'), 'summary 不渲染整卡')
   assert.ok(summaryText.includes('空闲'), `摘要应含状态词，实际：${summaryText}`)

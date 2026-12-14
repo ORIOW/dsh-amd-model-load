@@ -152,7 +152,7 @@ tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-mode
 node test/load-source.test.mjs   # 32 用例：归一化、过期判定、轮询器
 node test/catalog.test.mjs       # 50 用例：目录解析、五分类分组、排序
 node test/balance-source.test.mjs # 16 用例：余额规整、时区换算、凭据轮换与降级
-node test/client.test.mjs        # 100 用例：两个 slot 的注册与渲染分支
+node test/client.test.mjs        # 101 用例：两个 slot 的注册与渲染分支
 bash test/with-stub.sh           # 22 用例：host 半身（临时建 schemastery 桩，退出即删）
 ```
 

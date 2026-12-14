@@ -151,7 +151,7 @@ No build step, plain ESM. Tests use Node's built-in runner:
 node test/load-source.test.mjs   # 32 cases: normalisation, staleness, poller
 node test/catalog.test.mjs       # 50 cases: catalog parsing, grouping, sorting
 node test/balance-source.test.mjs # 16 cases: balance normalization, timezone math, credential rotation and degradation
-node test/client.test.mjs        # 100 cases: both slots, every render branch
+node test/client.test.mjs        # 101 cases: both slots, every render branch
 bash test/with-stub.sh           # 22 cases: host half (stubs schemastery, cleans up on exit)
 ```
 

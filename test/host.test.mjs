@@ -573,11 +573,13 @@ await test('凭据纪律：key 绝不出现在 RPC payload / 信封 / 任何回�
 })
 //#endregion
 
-await test('未知 endpoint → ok:false + unknown endpoint', async () => {
+await test('未知 endpoint → ok:false + gateway/internal + details 对象', async () => {
   const { fake, handler } = await mounted()
   const result = await callRpc(handler, 'nope')
   assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'gateway/internal')
   assert.match(result.error.message, /unknown endpoint/)
+  assert.deepEqual(result.error.details, {}, 'Connection 客户端要求 error.details 是对象')
   fake.disposeAll()
 })
 //#endregion
