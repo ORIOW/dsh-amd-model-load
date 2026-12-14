@@ -211,7 +211,7 @@ test/load-source.test.mjs        ok
 
 ## 5. 待验项（需重启 App 后目视）
 
-M1 的代码改动要生效**必须重启 DSH Desktop**（HMR 不会重新执行已加载的 host 半身；M0 已验证改 `package.json` 后 HMR 不再自动重试）。
+M1 的代码改动要生效**必须重启 DeepSeek Harness**（HMR 不会重新执行已加载的 host 半身；M0 已验证改 `package.json` 后 HMR 不再自动重试）。
 
 重启后应能看到：
 1. `harness.log` 出现 `[amd-model-load] host loaded`、`[amd-model-load] poller started (pollMs=300000, timeoutMs=40000)`

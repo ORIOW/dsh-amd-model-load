@@ -18,14 +18,15 @@
  *   4. 调用 .desktop-bin/pnpm install
  *   5. 校验 node_modules/dsh-amd-model-load 是指向本工作区的 symlink
  *
- * 注意：不重启 DSH Desktop。重启由 Lead 确认后另行执行。
+ * 注意：不重启 DeepSeek Harness。重启由 Lead 确认后另行执行。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const DSH_HOME = '/Users/dengjiawei/Library/Application Support/dsh-desktop/harness';
-const PROFILE = path.join(DSH_HOME, 'profiles/web');
+const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+const PROFILE = path.join(DSH_HOME, process.env.DSH_PROFILE || 'profiles/desktop');
 const PLUGIN_NAME = 'dsh-amd-model-load';
 const WORKSPACE = path.resolve(path.dirname(new URL(import.meta.url).pathname));
 const PKG = path.join(PROFILE, 'package.json');
@@ -129,4 +130,4 @@ log(`[5/5] 校验 symlink: ${s.linkTarget}`);
 log(`      -> 指向工作区? ${s.linkResolvesToWorkspace ? 'YES' : 'NO'}`);
 log(JSON.stringify(s, null, 2));
 if (!s.linkResolvesToWorkspace) { console.error('symlink 校验失败'); process.exit(3); }
-log('挂载完成。下一步需要重启 DSH Desktop 才会加载（等待 Lead 确认）。');
+log('挂载完成。下一步需要重启 DeepSeek Harness 才会加载（等待 Lead 确认）。');

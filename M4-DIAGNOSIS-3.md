@@ -1,11 +1,11 @@
 # M4 诊断（第三轮）：注册成功但零渲染 —— 观测手段换成日志自证
 
 日期：2026-11-01（北京时间，宿主机时区 UTC+8）
-宿主：DSH Desktop 0.12.1（app.asar mtime 2026-10-20 12:59:04，两轮真机同一份）
+宿主：旧版桌面端 0.12.1（app.asar mtime 2026-10-20 12:59:04，两轮真机同一份）
 
 ## 1. 本轮拿到的硬证据
 
-用户重启后，`/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log` 中（本轮启动 2026-10-31T16:04:19Z）：
+用户重启后，`~/Library/Logs/DeepSeek Harness/harness.log` 中（本轮启动 2026-10-31T16:04:19Z）：
 
 ```
 +3612ms [amd-model-load] client-diag {"stage":"apply","connection":"在位"}

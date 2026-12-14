@@ -24,7 +24,7 @@
 - 08:30 之后 HMR 再未触发（touch 两个文件都无新日志）⇒ 必须重启才能验
 
 ## 重启后要做的三件事
-1. 从 `~/Library/Logs/DSH Desktop/harness.log` 取新 boot 时间戳，切 08:34:56Z 之后的窗口。
+1. 从 `~/Library/Logs/DeepSeek Harness/harness.log` 取新 boot 时间戳，切 08:34:56Z 之后的窗口。
 2. 查 `[amd-model-load] host loaded` 是否出现（6a）；`.dsh-market/log.ndjson` 是否有记录且 exit=0（6b）。
 3. 让 install-verifier 出 M0-VERIFY.md 结论；GUI 侧确认 Settings 导航出现「AMD 模型负载」（6c，同时是 client 半身证据）。
 

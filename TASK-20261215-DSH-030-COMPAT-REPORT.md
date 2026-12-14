@@ -93,5 +93,5 @@ PASS  22 passed, 0 failed   # host (with-stub)
 
 ## 6. 使用提示
 
-profile 以 `link:` 挂载本插件，无需重新安装或构建；**重启 DSH Desktop** 加载新代码即可。
+profile 以 `link:` 挂载本插件，无需重新安装或构建；**重启 DeepSeek Harness** 加载新代码即可。
 重启后日志应出现 `[amd-model-load] host loaded` 与 `catalog ok`，插件卡片应恢复负载与余额显示。

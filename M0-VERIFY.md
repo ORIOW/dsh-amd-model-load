@@ -39,9 +39,9 @@
 
 | 项 | 值 | 核实方式 |
 |---|---|---|
-| DSH_HOME | `/Users/dengjiawei/Library/Application Support/dsh-desktop/harness` | 启动日志 `[harness-node] DSH_HOME=...` |
+| DSH_HOME | `~/.dsh` | 启动日志 `[harness-node] DSH_HOME=...` |
 | profile 目录 | `$DSH_HOME/profiles/web` | 实际存在 |
-| 主进程日志 | `~/Library/Logs/DSH Desktop/harness.log` | 重启前基线 **5857 行** |
+| 主进程日志 | `~/Library/Logs/DeepSeek Harness/harness.log` | 重启前基线 **5857 行** |
 | 重启前日志基线时间 | **2026-10-25T08:34:56Z / 5857 行** | 由 Lead 提供，本次独立复核一致 |
 | 市场状态真源 | `$DSH_HOME/profiles/web/.dsh-market/state.json` 的 `disabled` | 当前 `{"disabled":[]}` |
 | 市场操作日志 | `$DSH_HOME/profiles/web/.dsh-market/log.ndjson` | 384 行，18 种 event |
@@ -184,7 +184,7 @@ $ realpath  →  /Users/dengjiawei/Documents/work/dsh-plugin-develop/amd-model-l
 以重启后新 boot 行时间为下界、重启前基线 `08:34:56Z / 5857 行` 为起点：
 
 ```bash
-L="$HOME/Library/Logs/DSH Desktop/harness.log"
+L="$HOME/Library/Logs/DeepSeek Harness/harness.log"
 sed -n '5858,$p' "$L"                      # 基线之后
 sed -n '5858,$p' "$L" | grep -i "amd-model-load"
 ```
@@ -198,7 +198,7 @@ sed -n '5858,$p' "$L" | grep -i "amd-model-load"
 取证命令：
 
 ```bash
-L="$HOME/Library/Logs/DSH Desktop/harness.log"
+L="$HOME/Library/Logs/DeepSeek Harness/harness.log"
 sed -n '5858,$p' "$L" | grep -F "[amd-model-load] host loaded"
 ```
 
@@ -451,9 +451,9 @@ rm -f "$DSH_HOME/profiles/web/node_modules/dsh-amd-model-load"
 ### 10.0 前置常量
 
 ```bash
-DSH_HOME="/Users/dengjiawei/Library/Application Support/dsh-desktop/harness"
+DSH_HOME="$HOME/.dsh"
 P="$DSH_HOME/profiles/web"
-L="$HOME/Library/Logs/DSH Desktop/harness.log"
+L="$HOME/Library/Logs/DeepSeek Harness/harness.log"
 BASELINE_LINES=5857          # 重启前基线行数（2026-10-25T08:34:56Z）
 ```
 
@@ -504,7 +504,7 @@ grep -c "dsh-amd-model-load" "$P/.dsh-market/log.ndjson"
 
 **这一步不能只看日志**：`slots.inject` 在 slot 未声明时静默返回，日志会干净但界面无卡。
 
-- 打开 DSH Desktop → Settings → 左侧导航，查找 **「AMD 模型负载」**。
+- 打开 DeepSeek Harness → Settings → 左侧导航，查找 **「AMD 模型负载」**。
 - 出现 ⇒ 6c 通过（同时即 client 半身加载成功）。
 - 未出现 ⇒ 6c 不通过；先确认 `lib/client.js` 用的是 `settings.section`（§6.1），再查浏览器控制台是否有 `slot entry crashed`。
 

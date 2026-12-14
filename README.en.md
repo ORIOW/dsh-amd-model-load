@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-Live load badges for **AMD Radeon TokenFactory** free models inside DeepSeek Harness (DSH Desktop).
+Live load badges for **AMD Radeon TokenFactory** free models inside DeepSeek Harness.
 
 Every row of the model selector gets a load chip — a status dot plus a percentage, `[●] 20.1%` — and **opening `Plugins → Installed → dsh-amd-model-load` shows that card directly** — all 15 free models grouped by AMD's five categories, sorted from idle to busy inside each group, with no extra click. The same card also appears on the row's "Configure" page. The plugin no longer registers a settings page.
 
@@ -14,20 +14,20 @@ Every row of the model selector gets a load chip — a status dot plus a percent
 
 ## Quick start
 
-DSH Desktop 0.12.1 or newer (which embeds dsh 0.2.1-rc.2; verified on 0.3.0-rc.2) is enough to install the plugin, but the **config entry** (the row's "Configure" button) needs 0.14.0+ (embedded dsh ≥ 0.2.2-rc.1, see [Known limitations](#known-limitations)). Also `pnpm` on your machine.
+DeepSeek Harness (embedded dsh ≥ 0.2.1-rc.2; verified on 0.3.0-rc.2) is enough to install the plugin, but the **config entry** (the row's "Configure" button) needs embedded dsh ≥ 0.2.2-rc.1 (see [Known limitations](#known-limitations)). Also `pnpm` on your machine.
 
 ```sh
 git clone https://github.com/ORIOW/dsh-amd-model-load.git
 ```
 
-Open the active profile's `package.json` (on Desktop usually
-`~/Library/Application Support/dsh-desktop/harness/profiles/web/package.json`) and add to `dependencies`:
+Open the active profile's `package.json` (DeepSeek Harness usually uses
+`~/.dsh/profiles/desktop/package.json`) and add to `dependencies`:
 
 ```json
 "dsh-amd-model-load": "link:/absolute/path/to/dsh-amd-model-load"
 ```
 
-Run `pnpm install` in that same directory, then **restart DSH Desktop**. Afterwards the `dsh-amd-model-load` row under `Plugins → Installed` should show a "Configure" button that opens the load card — that means you are done; see [Verifying the install](#verifying-the-install) for the log check.
+Run `pnpm install` in that same directory, then **restart DeepSeek Harness**. Afterwards the `dsh-amd-model-load` row under `Plugins → Installed` should show a "Configure" button that opens the load card — that means you are done; see [Verifying the install](#verifying-the-install) for the log check.
 
 ## Preview
 
@@ -70,15 +70,15 @@ This is a DSH third-party plugin. Two routes: `link:` mounting (**verified**) an
 ### Option 1 — `link:` mount (verified)
 
 1. Clone this repository anywhere on disk.
-2. Edit the active profile's `package.json` (on Desktop usually
-   `~/Library/Application Support/dsh-desktop/harness/profiles/web/package.json`) and add to `dependencies`:
+2. Edit the active profile's `package.json` (DeepSeek Harness usually uses
+   `~/.dsh/profiles/desktop/package.json`) and add to `dependencies`:
 
    ```json
    "dsh-amd-model-load": "link:/absolute/path/to/dsh-amd-model-load"
    ```
 
 3. Run `pnpm install` in that directory so the symlink exists under `node_modules`.
-4. **Restart DSH Desktop** — the host only recomposes plugins at startup, and the profile-change HMR pass does not retry once a dependency is missing.
+4. **Restart DeepSeek Harness** — the host only recomposes plugins at startup, and the profile-change HMR pass does not retry once a dependency is missing.
 
 After that, opening the `dsh-amd-model-load` page under `Plugins → Installed` should show the five-group load card immediately (the row's "Configure" page shows the same card), and the log should contain `[amd-model-load] host loaded` and `catalog ok: 15 models`.
 
@@ -91,7 +91,7 @@ Use `Plugins → Add plugin` with a local path or a repository URL. This route i
 ### Verifying the install
 
 ```sh
-tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-model-load
+tail -f "$HOME/Library/Logs/DeepSeek Harness/harness.log" | grep amd-model-load
 ```
 
 Expected sequence:
@@ -133,7 +133,7 @@ Models are matched by the full id with the `model_gateway:` prefix stripped. Nev
 
 ## Known limitations
 
-- **The config entry requires DSH Desktop ≥ 0.14.0 (embedded dsh ≥ 0.2.2-rc.1)**: `plugins.row.config` is a slot that 0.2.2-rc.1 introduced, and `slots.inject` silently waits on undeclared slots (no error, no log) — on older hosts the "Configure" button and the config page never appear, with nothing in the logs. v0.1.1 and earlier registered a settings page instead; this plugin **no longer registers a settings page, the config entry lives under Plugins → Installed → dsh-amd-model-load**.
+- **The config entry requires embedded dsh ≥ 0.2.2-rc.1**: `plugins.row.config` is a slot that 0.2.2-rc.1 introduced, and `slots.inject` silently waits on undeclared slots (no error, no log) — on older hosts the "Configure" button and the config page never appear, with nothing in the logs. v0.1.1 and earlier registered a settings page instead; this plugin **no longer registers a settings page, the config entry lives under Plugins → Installed → dsh-amd-model-load**.
 - **The "no longer offered" verdict is based on the most recent catalog fetch** (once at startup, then every `catalogPollMs`, 6 hours by default): after AMD retires a model the row hint shows up at the next catalog refresh — no reinstall needed. Conversely, a model AMD adds while the app is running can be flagged as retired until the next refresh; restarting clears it. When the catalog falls back to the built-in constants (`source=fallback`) the check is skipped entirely, so no false alarms.
 - **The credit balance reflects the most recent fetch** (once at startup, then every `balancePollMs`, 10 minutes by default): failures keep the last good value and mark it stale instead of inventing numbers; with no radeon cloud key configured the balance UI never appears (no requests, no logs). The balance endpoint `/radeon/api/v1/usage` authenticates with the Bearer key referenced by DSH's `AMD_API_KEY` credential — it only ever lives in the host half's memory, never in the browser half, logs, or RPC payloads.
 - **Only AMD's Public Free section** is covered (the Dedicated MiniCPM models are intentionally excluded); the current model count is whatever the latest catalog fetch returned (12 measured on 2026-11-23; the 15-entry fixture is for offline tests only).

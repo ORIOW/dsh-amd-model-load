@@ -1,7 +1,7 @@
 # M5 · 渲染抖动与日志洪水（2026-11-01）
 
 任务来源：`AI Tools/amd-model-load-task-20261101.md`。实测窗口 `2026-11-01T09:42:01.428Z – 10:07:24.179Z`
-（25 分 22 秒，同一次宿主启动），宿主 DSH Desktop 0.12.1，日志 `/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log`。
+（25 分 22 秒，同一次宿主启动），宿主旧版桌面端 0.12.1，日志 `~/Library/Logs/DeepSeek Harness/harness.log`。
 
 本轮只做三件事：**降噪（P1）**、**裁定抖动的归属（P2）**、**把渲染期副作用挪出去（P3）**。
 徽章的功能、文案、挂载点与 `priority: -1` 抢占行为一律未改。
@@ -155,7 +155,7 @@ bash test/with-stub.sh       # PASS 24 passed, 0 failed（临时 schemastery 桩
 
 ## 5. 为什么本会话拿不到真机日志
 
-任务书边界第 1 条：**禁止重启 DSH Desktop 宿主**（真机日志核验由用户与 AI Tools 会话完成）。
+任务书边界第 1 条：**禁止重启 DeepSeek Harness 宿主**（真机日志核验由用户与 AI Tools 会话完成）。
 `lib/client.js` 的改动只在宿主重启后才会生效（HMR 只提示 "changed modules keep running their previous
 code until a restart"），因此「重启后 30 分钟内 `grep -c 'amd-model-load'` ≤ 60」这一条只能由重启后的窗口验证。
 
@@ -163,7 +163,7 @@ code until a restart"），因此「重启后 30 分钟内 `grep -c 'amd-model-l
 
 ## 6. 待真机核验清单（需重启，按任务书不由本会话执行）
 
-1. **日志量**：重启后观察 30 分钟，`grep -c 'amd-model-load' "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log"`
+1. **日志量**：重启后观察 30 分钟，`grep -c 'amd-model-load' "$HOME/Library/Logs/DeepSeek Harness/harness.log"`
    （按本窗口起始偏移计数）应 **≤ 60 行**；其中 `stage:"render"` ≤ 12 行。
 2. **抖动归属**：读一条 heartbeat，比对 `rendersPerSec` 与 `storeEmits`。预期 `storeEmits` ≤ 1、`rendersPerSec` 随流式在 0–130 之间浮动。
 3. **功能未回归**：展开模型列表，AMD 行仍是 `● x%`，`DeepSeek-V4.1-Flash` 行仍带 `1017`（前提：`dsh-reasoning-effort ≥ 0.9.0`）。

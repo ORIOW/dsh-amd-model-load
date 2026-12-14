@@ -6,7 +6,7 @@
 
 | 项 | 结论 | 证据 |
 |---|---|---|
-| 6a host 加载（日志打点） | **无法用日志判定** | 原判据设计错误：`ctx.logger.info` 被 `dsh-desktop-log-bridge` 过滤，只放行 error/warn。已改用 `console.log`，下次重启自然出现 |
+| 6a host 加载（日志打点） | **无法用日志判定** | 原判据设计错误：`ctx.logger.info` 被宿主桌面日志桥过滤，只放行 error/warn。已改用 `console.log`，下次重启自然出现 |
 | 6b 市场日志 | **无记录（非缺陷）** | 手工 `link:` 挂载不走市场安装流程，`.dsh-market/log.ndjson` 本就不该有记录 |
 | 6c 设置项可见 | **PASS** | 用户目视：Settings 侧栏有「AMD 模型负载」，点进去显示「AMD 模型负载（骨架已加载）」 |
 

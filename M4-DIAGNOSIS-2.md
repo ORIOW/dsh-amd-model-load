@@ -100,7 +100,7 @@ inject(key, callback) {
 
   `groups` 在 `ModelDirectory.syncInputs` 原样透传（`groups: catalog.value?.groups ?? []`）。
   ⇒ `provider.id` 就是 LLM provider 注册表的 key。**本机实证**：
-  `~/Library/Application Support/dsh-desktop/harness/storages/session_projcache/sessions/*.json`
+  `~/.dsh/storages/session_projcache/sessions/*.json`
   中 `"provider": "amd"` 出现 18 次（且 `routableProviders` 校验要求 group.id === selection.provider），
   ⇒ AMD 组的 id 确实是 `"amd"`，我们的 `AMD_PROVIDER_ID` 没写错。
 
@@ -194,7 +194,7 @@ M4-DIAGNOSIS.md 建议的「可见 UI 探针」是正确方向，本轮把它落
 ### 未改动
 
 `lib/index.js`、`lib/catalog.js`、`lib/load-source.js`（host 侧与本缺陷无关，mtime 未变）；
-app.asar 只读未改；未重启 / 未 osascript DSH Desktop。
+app.asar 只读未改；未重启 / 未 osascript DeepSeek Harness。
 
 ## 6. 测试结果
 
@@ -207,7 +207,7 @@ bash test/with-stub.sh           PASS  24 passed, 0 failed   （桩已自动删�
 
 合计 **177/177**（基线 172 + 5）。`node --test test/`（需临时 schemastery 桩，验后已删）：**4 文件全过**。
 
-## 7. 重启 DSH Desktop 后 30 秒验证（决策树）
+## 7. 重启 DeepSeek Harness 后 30 秒验证（决策树）
 
 1. 打开 **Settings → AMD 模型负载**，看卡片底部灰色小字 **「诊断：…」**：
    - **「模型行徽章 已注册」** → 注册层 OK，继续第 2 步；

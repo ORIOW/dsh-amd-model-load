@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **简体中文**
 
-在 DeepSeek Harness（DSH Desktop）里给 **AMD Radeon TokenFactory** 的免费模型显示实时负载徽章。
+在 DeepSeek Harness 里给 **AMD Radeon TokenFactory** 的免费模型显示实时负载徽章。
 
 模型选择列表里每一行会多出一枚「状态点 + 百分比」的负载 chip，比如 `[●] 20.1%`；**点进 `插件 → 已安装 → dsh-amd-model-load` 就能直接看到**一张卡片，把 15 个免费模型按 AMD 官网的五类分组列出、组内按繁忙度从空闲到繁忙排序（不需要再点「配置」）。插件项的行「配置」页里同样有这张卡。本插件不再注册设置页。
 
@@ -14,20 +14,20 @@
 
 ## 快速开始
 
-前置：DSH Desktop 0.12.1 或更新（内嵌 dsh 0.2.1-rc.2；已在 0.3.0-rc.2 核验）即可装；但**配置入口**（插件行的「配置」按钮）需要 0.14.0+（内嵌 dsh ≥ 0.2.2-rc.1，见[已知限制](#已知限制)），本机已装 `pnpm`。
+前置：DeepSeek Harness（内嵌 dsh ≥ 0.2.1-rc.2；已在 0.3.0-rc.2 核验）即可装；但**配置入口**（插件行的「配置」按钮）需要内嵌 dsh ≥ 0.2.2-rc.1（见[已知限制](#已知限制)），本机已装 `pnpm`。
 
 ```sh
 git clone https://github.com/ORIOW/dsh-amd-model-load.git
 ```
 
-打开当前 profile 的 `package.json`（Desktop 默认在
-`~/Library/Application Support/dsh-desktop/harness/profiles/web/package.json`），在 `dependencies` 里加一行：
+打开当前 profile 的 `package.json`（DeepSeek Harness 默认在
+`~/.dsh/profiles/desktop/package.json`），在 `dependencies` 里加一行：
 
 ```json
 "dsh-amd-model-load": "link:/absolute/path/to/dsh-amd-model-load"
 ```
 
-在同一个目录跑 `pnpm install`，然后**重启 DSH Desktop**。重启后在 `插件 → 已安装 → dsh-amd-model-load` 的行上能看到「配置」按钮、点开有负载卡片即为装好；日志怎么核对见[校验安装](#校验安装)。
+在同一个目录跑 `pnpm install`，然后**重启 DeepSeek Harness**。重启后在 `插件 → 已安装 → dsh-amd-model-load` 的行上能看到「配置」按钮、点开有负载卡片即为装好；日志怎么核对见[校验安装](#校验安装)。
 
 ## 界面预览
 
@@ -70,15 +70,15 @@ git clone https://github.com/ORIOW/dsh-amd-model-load.git
 ### 方式一：link 挂载（已验证）
 
 1. 把本仓库克隆到本地任意位置。
-2. 编辑当前 profile 的 `package.json`（Desktop 默认在
-   `~/Library/Application Support/dsh-desktop/harness/profiles/web/package.json`），在 `dependencies` 里加一行：
+2. 编辑当前 profile 的 `package.json`（DeepSeek Harness 默认在
+   `~/.dsh/profiles/desktop/package.json`），在 `dependencies` 里加一行：
 
    ```json
    "dsh-amd-model-load": "link:/absolute/path/to/dsh-amd-model-load"
    ```
 
 3. 在同一目录跑 `pnpm install`，生成 `node_modules` 里的符号链接。
-4. **重启 DSH Desktop**（宿主只在启动时重新组合插件；改 profile 触发的 HMR 在依赖未就绪时不重试）。
+4. **重启 DeepSeek Harness**（宿主只在启动时重新组合插件；改 profile 触发的 HMR 在依赖未就绪时不重试）。
 
 装好后：点进 `插件 → 已安装 → dsh-amd-model-load` 的包详情页应直接出现五分组负载卡片（行上的「配置」按钮点开也有同一张卡）；日志里能看到 `[amd-model-load] host loaded` 与 `catalog ok: 15 models`。
 
@@ -91,8 +91,8 @@ git clone https://github.com/ORIOW/dsh-amd-model-load.git
 ### 校验安装
 
 ```sh
-# 宿主日志（Desktop）
-tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-model-load
+# 宿主日志（DeepSeek Harness）
+tail -f "$HOME/Library/Logs/DeepSeek Harness/harness.log" | grep amd-model-load
 ```
 
 正常时依次出现：
@@ -134,7 +134,7 @@ tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-mode
 
 ## 已知限制
 
-- **配置入口需要 DSH Desktop ≥ 0.14.0（内嵌 dsh ≥ 0.2.2-rc.1）**：`plugins.row.config` 是 0.2.2-rc.1 才有的 slot，而 `plugins.bundle.config` / `plugins.row.config` 都属于 0.2.2-rc.1 的插件管理 UI，`slots.inject` 对未声明的 slot 是静默等待（不报错、不打日志）——旧版本宿主上「配置」按钮与配置页都不会出现，且没有任何日志可查。v0.1.1 及更早版本注册的是设置页，本插件**不再注册设置页，配置入口在 插件 → 已安装 → dsh-amd-model-load**。
+- **配置入口需要内嵌 dsh ≥ 0.2.2-rc.1**：`plugins.row.config` 是 0.2.2-rc.1 才有的 slot，而 `plugins.bundle.config` / `plugins.row.config` 都属于 0.2.2-rc.1 的插件管理 UI，`slots.inject` 对未声明的 slot 是静默等待（不报错、不打日志）——旧版本宿主上「配置」按钮与配置页都不会出现，且没有任何日志可查。v0.1.1 及更早版本注册的是设置页，本插件**不再注册设置页，配置入口在 插件 → 已安装 → dsh-amd-model-load**。
 - **「已不提供」判定基于最近一次目录拉取**（启动时一次，之后每 `catalogPollMs`＝6 小时一次）：AMD 下架某模型后，行内提示会在下一次目录刷新时出现，不必重装。反过来，AMD 在 App 运行期间新上架的模型，在下次目录刷新前可能被暂时标成「已不提供」——重启即可消除。目录回退到内置常量（`source=fallback`）时**不做**这项判定，避免误报。
 - **积分余额基于最近一次拉取**（启动时一次，之后每 `balancePollMs`＝10 分钟一次）：拉取失败保留旧值并标「陈旧」，绝不编数字；没配置 radeon cloud key 时余额 UI 完全不出现（不发请求、不打日志）。余额端点 `/radeon/api/v1/usage` 用 Bearer key 鉴权，key 复用 DSH「radeon cloud」供应商的 `AMD_API_KEY` 凭据引用——它只在 host 半身内存里拼进请求头，**不进浏览器半身、日志或 RPC payload**。
 - **只覆盖 Public Free 区**（Dedicated 区的 MiniCPM 系列按设计不显示）；上游现役模型数以最近一次目录拉取为准（2026-11-23 实测 12 个，测试 fixture 里的 15 条快照仅用于离线测试）。
