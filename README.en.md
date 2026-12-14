@@ -14,7 +14,7 @@ Every row of the model selector gets a load chip — a status dot plus a percent
 
 ## Quick start
 
-DSH Desktop 0.12.1 or newer (which embeds dsh 0.2.1-rc.2) is enough to install the plugin, but the **config entry** (the row's "Configure" button) needs 0.14.0+ (embedded dsh ≥ 0.2.2-rc.1, see [Known limitations](#known-limitations)). Also `pnpm` on your machine.
+DSH Desktop 0.12.1 or newer (which embeds dsh 0.2.1-rc.2; verified on 0.3.0-rc.2) is enough to install the plugin, but the **config entry** (the row's "Configure" button) needs 0.14.0+ (embedded dsh ≥ 0.2.2-rc.1, see [Known limitations](#known-limitations)). Also `pnpm` on your machine.
 
 ```sh
 git clone https://github.com/ORIOW/dsh-amd-model-load.git
@@ -45,7 +45,7 @@ Plugins → Installed → dsh-amd-model-load    ← the package page shows this 
     ● MinerU2.5-Pro        FREE   idle    12.4%
 
 Model selector
-  DeepSeek-V4.1-Flash-1017   [●] 5.7%             ← chip added by this plugin, right after the official 1017 badge
+  DeepSeek-V4.1-Flash-1017   [●] 5.7%             ← chip added by this plugin, after the host's catalog badge (model.badge), if any
   GLM-5.3-Flash              [●] 33.2%
 ```
 
@@ -59,7 +59,7 @@ A row always reads "status dot → model id → FREE badge → state text → pe
 | Plugin-row config page (`plugins.row.config`, key `dsh-amd-model-load#amd-model-load`) | Groups models under `VLM / LLM / Decision / TTS / OCR`; sorts by ascending utilization (idlest first); reproduces AMD's own `FREE` badge styling; shows the last refresh time and flips to stale when the data ages out |
 | Credit balance (same card + model-row hover) | A dedicated line under the card header: `今日已用 0.055 / 1.000 pts · 剩余 0.945 · 每日 00:00 重置 · 更新于 20:15`; the model-row hover appends "今日积分剩 0.945 pts". Data comes from `GET /radeon/api/v1/usage` (Bearer key) — the key is the one already configured for the "radeon cloud" provider in DSH (`AMD_API_KEY`), **zero extra setup**; with no key configured the balance UI never appears. Failures keep the last good value and mark it stale |
 | Model selector (`conversation.input.model.label`) | Appends a load chip (status dot + percentage, full semantics available to hover and screen readers) to each AMD model's `option` row; **a model AMD no longer serves but that is still configured locally drops the percentage and shows a red hint, "Token Factory 已不提供该模型，请检查 DSH 中的模型配置"**; non-AMD rows, the collapsed trigger and the menu header stay untouched |
-| Compatibility | Does not swallow DeepSeek's official `1017` badge: the plugin registers at `priority: -1` and re-renders the official "model name + 1017" shape before appending its own badge |
+| Compatibility | Preserves catalog badges: registers at `priority: -1` and reproduces the host's default "model name + `model.badge`" rendering (badge before the name on `trigger`, after it on `menu` / `option`, localized through `locale`, toned with theme tokens) before appending its own load chip |
 
 Polling cadence: **load every 10 minutes** (AMD's VLM/LLM models only produce tens of tokens per second, so finer polling buys nothing), **catalog every 6 hours**, and **balance every 10 minutes** (after the daily 00:00 reset the next refresh lands within 10 minutes).
 
@@ -138,7 +138,8 @@ Models are matched by the full id with the `model_gateway:` prefix stripped. Nev
 - **The credit balance reflects the most recent fetch** (once at startup, then every `balancePollMs`, 10 minutes by default): failures keep the last good value and mark it stale instead of inventing numbers; with no radeon cloud key configured the balance UI never appears (no requests, no logs). The balance endpoint `/radeon/api/v1/usage` authenticates with the Bearer key referenced by DSH's `AMD_API_KEY` credential — it only ever lives in the host half's memory, never in the browser half, logs, or RPC payloads.
 - **Only AMD's Public Free section** is covered (the Dedicated MiniCPM models are intentionally excluded); the current model count is whatever the latest catalog fetch returned (12 measured on 2026-11-23; the 15-entry fixture is for offline tests only).
 - It depends on AMD's public endpoints, so an upstream change breaks it. The first load takes ~26 seconds — that is the endpoint, not the plugin.
-- If `dsh-reasoning-effort` **0.8.1 or earlier** is installed, the model-list badges will not appear: that version replaced the composer's model selector outright at `priority: -100` and never renders the `conversation.input.model.label` child slot, so even the official `1017` badge disappears. **Upstream fixed this in 0.9.0 by wrapping the native component.** The investigation is written up in [M4-UPSTREAM-FINDING.md](M4-UPSTREAM-FINDING.md).
+- If `dsh-reasoning-effort` **0.8.1 or earlier** is installed, the model-list badges will not appear: that version replaced the composer's model selector outright at `priority: -100` and never renders the `conversation.input.model.label` child slot, so even the host's default model labels and catalog badges disappear. **Upstream fixed this in 0.9.0 by wrapping the native component.** The investigation is written up in [M4-UPSTREAM-FINDING.md](M4-UPSTREAM-FINDING.md).
+- **DSH 0.3.0-rc.2 compatibility**: the host half registers `/dsh-amd-model-load` through the official `connection.rpc.handle()` (the old hand-written route called `requestRejection`, removed in dsh 0.2.2-rc.2, which caused HTTP 400); the client half injects `locale` and renders the catalog-provided `model.badge` (the fixed `1017` plugin was removed in 0.2.1-rc.2) using `--dsw-alias-*` theme tokens.
 - **The collapsed model row (`placement: "trigger"`) is re-rendered very frequently by the host parent during streaming** (measured: ~8/s idle, 105–129/s while streaming). On that path this plugin only does one O(1) cached lookup and writes nothing during render; diagnostics are no longer reported per render either. The churn itself is host behaviour and out of scope here — see [M5-RENDER-CHURN.md](M5-RENDER-CHURN.md).
 - While chasing the two issues above a temporary diagnostic layer was carried (`reportDiag`, `probeLedger`, a heartbeat, a diagnostic line on the settings card). **v0.1.1 removed all of it**: the release no longer writes `client-diag` lines into the host log and holds no diagnostic timers. What remains is a single `console.error` when a slot registration fails, prefixed with `[amd-model-load]` and visible only in the browser console.
 
@@ -150,8 +151,8 @@ No build step, plain ESM. Tests use Node's built-in runner:
 node test/load-source.test.mjs   # 32 cases: normalisation, staleness, poller
 node test/catalog.test.mjs       # 50 cases: catalog parsing, grouping, sorting
 node test/balance-source.test.mjs # 16 cases: balance normalization, timezone math, credential rotation and degradation
-node test/client.test.mjs        # 95 cases: both slots, every render branch
-bash test/with-stub.sh           # 29 cases: host half (stubs schemastery, cleans up on exit)
+node test/client.test.mjs        # 100 cases: both slots, every render branch
+bash test/with-stub.sh           # 22 cases: host half (stubs schemastery, cleans up on exit)
 ```
 
 > The host suite must run through `bash test/with-stub.sh`: the plugin ships no dependencies, so a bare `node --test test/*.test.mjs` fails with `MODULE_NOT_FOUND` on `@deepseek-ai/schemastery`.

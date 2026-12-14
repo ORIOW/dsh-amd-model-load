@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-前置：DSH Desktop 0.12.1 或更新（内嵌 dsh 0.2.1-rc.2）即可装；但**配置入口**（插件行的「配置」按钮）需要 0.14.0+（内嵌 dsh ≥ 0.2.2-rc.1，见[已知限制](#已知限制)），本机已装 `pnpm`。
+前置：DSH Desktop 0.12.1 或更新（内嵌 dsh 0.2.1-rc.2；已在 0.3.0-rc.2 核验）即可装；但**配置入口**（插件行的「配置」按钮）需要 0.14.0+（内嵌 dsh ≥ 0.2.2-rc.1，见[已知限制](#已知限制)），本机已装 `pnpm`。
 
 ```sh
 git clone https://github.com/ORIOW/dsh-amd-model-load.git
@@ -45,7 +45,7 @@ git clone https://github.com/ORIOW/dsh-amd-model-load.git
     ● MinerU2.5-Pro        FREE   空闲    12.4%
 
 模型选择列表
-  DeepSeek-V4.1-Flash-1017   [●] 5.7%             ← 本插件追加的 chip，紧跟官方 1017 徽章
+  DeepSeek-V4.1-Flash-1017   [●] 5.7%             ← 本插件追加的 chip，位于宿主目录角标（model.badge）之后
   GLM-5.3-Flash              [●] 33.2%
 ```
 
@@ -59,7 +59,7 @@ git clone https://github.com/ORIOW/dsh-amd-model-load.git
 | 行配置页（`plugins.row.config`，key = `dsh-amd-model-load#amd-model-load`） | 按 `VLM / LLM / Decision / TTS / OCR` 五类分组；组内按 utilization 升序（空闲在前）；带 `FREE` 徽章的模型照抄 AMD 官网样式；顶部显示最后更新时间，超时自动标记为过期 |
 | 积分余额（同一张卡片 + 模型行悬浮） | 卡片头部下单独一行：`今日已用 0.055 / 1.000 pts · 剩余 0.945 · 每日 00:00 重置 · 更新于 20:15`；模型行的悬浮提示尾部追加「今日积分剩 0.945 pts」。数据来自 `GET /radeon/api/v1/usage`（Bearer key），key 直接复用 DSH「radeon cloud」供应商已配置的那把（`AMD_API_KEY`），**零额外配置**；没配 key 时余额 UI 完全不出现。拉取失败保留旧值并标「陈旧」 |
 | 模型选择列表（`conversation.input.model.label`） | 每个 AMD 模型的 `option` 行追加一枚负载 chip（状态点 + 百分比，悬浮与读屏可读完整语义）；**AMD 已不提供、但本地 DSH 仍配置着的模型不再显示百分比，改为红色提示「Token Factory 已不提供该模型，请检查 DSH 中的模型配置」**；非 AMD 行、收起按钮、菜单顶部保持原样 |
-| 兼容性 | 不覆盖 DeepSeek 官方的 `1017` 徽章：本插件在 `priority: -1` 注册，代渲染官方的「模型名 + 1017」形态后再追加自己的徽章 |
+| 兼容性 | 保留模型目录角标：本插件在 `priority: -1` 注册，复刻宿主默认的「模型名 + `model.badge`」形态（`trigger` 角标在前、`menu` / `option` 在后，文案按 locale 解析，tone 跟随主题 token）后再追加自己的负载 chip |
 
 轮询节奏：**负载 10 分钟**一次（AMD 的 VLM/LLM 只有十几到三十 tokens/s，更快没有意义），**目录 6 小时**一次，**余额 10 分钟**一次（每日 00:00 重置后 10 分钟内必刷新）。
 
@@ -139,7 +139,8 @@ tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-mode
 - **积分余额基于最近一次拉取**（启动时一次，之后每 `balancePollMs`＝10 分钟一次）：拉取失败保留旧值并标「陈旧」，绝不编数字；没配置 radeon cloud key 时余额 UI 完全不出现（不发请求、不打日志）。余额端点 `/radeon/api/v1/usage` 用 Bearer key 鉴权，key 复用 DSH「radeon cloud」供应商的 `AMD_API_KEY` 凭据引用——它只在 host 半身内存里拼进请求头，**不进浏览器半身、日志或 RPC payload**。
 - **只覆盖 Public Free 区**（Dedicated 区的 MiniCPM 系列按设计不显示）；上游现役模型数以最近一次目录拉取为准（2026-11-23 实测 12 个，测试 fixture 里的 15 条快照仅用于离线测试）。
 - 依赖 AMD 的公开接口，对方改版就会失效；`load` 端点单次响应约 26 秒，首次出数是慢的，属正常。
-- 与 `dsh-reasoning-effort` **0.8.1 及更早**同装时，模型列表的徽章不会显示：那个版本以 `priority: -100` 整个替换了 composer 的模型选择器，且从不渲染 `conversation.input.model.label` 子 slot，连官方 `1017` 徽章也会一起消失。**0.9.0 起上游改成「包裹原生组件」，已修好**。排查过程见 [M4-UPSTREAM-FINDING.md](M4-UPSTREAM-FINDING.md)。
+- 与 `dsh-reasoning-effort` **0.8.1 及更早**同装时，模型列表的徽章不会显示：那个版本以 `priority: -100` 整个替换了 composer 的模型选择器，且从不渲染 `conversation.input.model.label` 子 slot，连宿主默认的模型标签与目录角标也会一起消失。**0.9.0 起上游改成「包裹原生组件」，已修好**。排查过程见 [M4-UPSTREAM-FINDING.md](M4-UPSTREAM-FINDING.md)。
+- **DSH 0.3.0-rc.2 兼容性**：host 半身通过官方 `connection.rpc.handle()` 挂载 `/dsh-amd-model-load` 通道（`requestRejection` 已在 dsh 0.2.2-rc.2 移除，旧手写路由会返回 HTTP 400）；client 半身声明注入 `locale` 并渲染目录下发的 `model.badge`（旧固定 `1017` 插件已在 0.2.1-rc.2 移除），主题色改用 `--dsw-alias-*` token。
 - **收起态的模型行（`placement: "trigger"`）会随流式输出被宿主父组件频繁重渲染**（实测空闲 ~8 次/秒、流式期间 105–129 次/秒）。本插件在这条路径上只做一次 O(1) 缓存查找、渲染期不写任何副作用，日志也不再按次上报；该重渲染属宿主行为，不在本插件修复范围。分析与测法见 [M5-RENDER-CHURN.md](M5-RENDER-CHURN.md)。
 - 定位上述两个问题期间曾临时带一层诊断设施（`reportDiag` / `probeLedger` / heartbeat / 设置卡诊断行）。**v0.1.1 已全部摘除**：发布版不再向宿主日志写 `client-diag`，也不再持有任何诊断定时器；保留的只有注册失败时的一条 `console.error`（带 `[amd-model-load]` 前缀，只进浏览器 console）。
 
@@ -151,8 +152,8 @@ tail -f "/Users/dengjiawei/Library/Logs/DSH Desktop/harness.log" | grep amd-mode
 node test/load-source.test.mjs   # 32 用例：归一化、过期判定、轮询器
 node test/catalog.test.mjs       # 50 用例：目录解析、五分类分组、排序
 node test/balance-source.test.mjs # 16 用例：余额规整、时区换算、凭据轮换与降级
-node test/client.test.mjs        # 95 用例：两个 slot 的注册与渲染分支
-bash test/with-stub.sh           # 29 用例：host 半身（临时建 schemastery 桩，退出即删）
+node test/client.test.mjs        # 100 用例：两个 slot 的注册与渲染分支
+bash test/with-stub.sh           # 22 用例：host 半身（临时建 schemastery 桩，退出即删）
 ```
 
 > `host` 套件必须走 `bash test/with-stub.sh`：插件本身不带依赖，直接 `node --test test/*.test.mjs` 会因缺 `@deepseek-ai/schemastery` 桩而 `MODULE_NOT_FOUND`。

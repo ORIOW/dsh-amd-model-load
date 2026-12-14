@@ -3,12 +3,10 @@
  *
  * 验证的是「apply 真的把东西挂上去了」，不是「cordis 本身能跑」：
  *   - ctx.inject(['connection','webServer'], cb) 被调用（延迟注册，不是 ctx.get）
- *   - cb 里 webServer.register 收到 kind:'prefix' + 正确 path
- *   - register 返回的 disposer 被 scope.effect 收走，dispose 时路由真被摘掉
+ *   - cb 里 connection.rpc.handle 收到 channel:/dsh-amd-model-load + handler（不走手写 webServer 路由）
+ *   - 注册的 disposer 被宿主 Context 的 effect 收走，dispose 时通道真被摘掉
  *   - 轮询器进 effect，dispose 时真停表（interval 不泄漏）
- *   - handler 经完整 HTTP 路径（serve）返回 {type:"server-response", result:{ok:true,value:{...}}}
- *   - 信封契约：method 与 endpoint 不符 → gateway/bad-request；非 JSON → 415；非 POST → 404；
- *     requestRejection 非 undefined → 直接回该状态码
+ *   - handler 直接按 ConnectionRpcHandler 契约返回 {ok:true,value:{...}}
  *
  * 跑法：`node test/host.test.mjs`
  */
@@ -36,12 +34,19 @@ function section(title) {
   console.log(`\n# ${title}`)
 }
 
-//#region 假 ctx / 假 req-res
+//#region 假 ctx
 /**
- * 造一个假 ctx，记录 inject / effect / register 的全部交互。
+ * 造一个假 ctx，记录 inject / effect / rpc.handle 的全部交互。
  *
  * 关键：`inject` 是**记录**而不是立即执行 —— 这样才能断言「用的是延迟注册」。
  * 需要真跑时显式调 `fake.flushInject()`。
+ *
+ * 假 `connection.rpc.handle` 模拟真实 HostConnectionService.register 的两件事：
+ *   1. 登记 channel/handler；
+ *   2. 把 disposer 挂到调用方 Context 的 effect 上（真实实现里是 `owner.effect(...)`），
+ *      所以 disposeAll 能验证「卸载时摘掉通道」。
+ * 假 `webServer.register` 故意抛错：插件现在必须走 connection.rpc.handle，不能再自己
+ * 手写路由（否则在 dsh 0.3.0-rc.2 上会因旧协议再次 400）。
  */
 function fakeCtx() {
   const effects = []
@@ -61,7 +66,7 @@ function fakeCtx() {
       return () => {}
     },
     get() {
-      // 组合期拿不到服务 —— 这正是不能直接 ctx.get('webServer') 的原因。
+      // 组合期拿不到服务 —— 这正是不能直接 ctx.get('connection') 的原因。
       return undefined
     },
   }
@@ -76,16 +81,21 @@ function fakeCtx() {
     flushInject(overrides = {}) {
       const scope = {
         connection: {
-          requestRejection: () => undefined,
+          rpc: {
+            handle(channel, handler) {
+              const reg = { channel, handler, disposed: false }
+              registrations.push(reg)
+              const dispose = () => {
+                reg.disposed = true
+              }
+              effects.push({ label: `rpc:${channel}`, disposer: dispose })
+              return dispose
+            },
+          },
         },
         webServer: {
-          register(spec) {
-            registrations.push(spec)
-            let active = true
-            return () => {
-              active = false
-              spec.disposed = true
-            }
+          register() {
+            throw new Error('插件不应再直接调用 webServer.register（应改用 connection.rpc.handle）')
           },
         },
         effect(fn, label) {
@@ -108,76 +118,21 @@ function fakeCtx() {
   return fake
 }
 
-/** 假 IncomingMessage：可迭代 body + headers + method + url。 */
-function fakeRequest({ method = 'POST', url = '/', headers = {}, body = '' } = {}) {
-  const chunks = body === '' ? [] : [Buffer.from(body, 'utf8')]
-  return {
-    method,
-    url,
-    headers,
-    socket: { remoteAddress: '127.0.0.1' },
-    async *[Symbol.asyncIterator]() {
-      for (const chunk of chunks) yield chunk
-    },
-    destroy() {
-      this.destroyed = true
-    },
-  }
-}
-
-/** 假 ServerResponse：记录 writeHead 与 end。 */
-function fakeResponse() {
-  const listeners = new Map()
-  const res = {
-    statusCode: null,
-    headers: null,
-    body: '',
-    ended: false,
-    writeHead(status, headers) {
-      res.statusCode = status
-      res.headers = headers ?? null
-    },
-    end(body) {
-      res.ended = true
-      if (typeof body === 'string') res.body = body
-    },
-    on(event, fn) {
-      listeners.set(event, fn)
-    },
-    off(event) {
-      listeners.delete(event)
-    },
-  }
-  return res
-}
-
-/** 组装一个标准 client-request 信封请求。 */
-function rpcRequest(channel, method, payload = {}, extra = {}) {
-  return fakeRequest({
-    method: 'POST',
-    url: `${channel}/${method}`,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'client-request', rpcId: 'rpc-1', method, payload }),
-    ...extra,
-  })
-}
-
-/** 从响应体里解出 result。 */
-function parseResult(res) {
-  const envelope = JSON.parse(res.body)
-  return { envelope, result: envelope.result }
+/** 按 ConnectionRpcHandler 签名调用 handler，返回 RPC 结果（不是 HTTP 信封）。 */
+function callRpc(handler, endpoint, payload = {}) {
+  return handler(endpoint, payload, new AbortController().signal, {})
 }
 //#endregion
 
 // 动态 import：被测模块 import 了 @deepseek-ai/schemastery，
-// 工作区无 node_modules 时需要临时桩（见 test/README 或 M1-REPORT.md）。
+// 工作区无 node_modules 时需要临时桩（见 test/with-stub.sh 或 M1-REPORT.md）。
 let mod
 try {
   mod = await import('../lib/index.js')
 } catch (error) {
   console.error('\n无法 import lib/index.js：' + error.message)
   console.error('工作区无 node_modules 时，schemastery 由宿主 host-module-fallback 兜底，裸 node 会 ERR_MODULE_NOT_FOUND。')
-  console.error('请先用 `node test/with-stub.mjs`（临时桩，验完删除）或 M1-REPORT.md 里的命令。')
+  console.error('请用 `bash test/with-stub.sh` 跑（临时桩，验完删除）。')
   process.exit(2)
 }
 
@@ -250,28 +205,27 @@ await test('apply 用 ctx.inject([...]) 延迟注册，不直接 ctx.get', () =>
     fake.injects.find((entry) => entry.deps[0] === 'credentials').deps,
     ['credentials'],
   )
-  // 未 flush 前不应有任何路由（证明没有在组合期硬注册）
+  // 未 flush 前不应有任何通道注册（证明没有在组合期硬注册）
   assert.equal(fake.registrations.length, 0)
   fake.disposeAll()
 })
 
-await test('flush 后 webServer.register 收到 kind:prefix + path:/dsh-amd-model-load', () => {
+await test('flush 后 connection.rpc.handle 收到 channel:/dsh-amd-model-load + handler', () => {
   const fake = fakeCtx()
   mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
   fake.flushInject()
   assert.equal(fake.registrations.length, 1)
-  assert.equal(fake.registrations[0].kind, 'prefix')
-  assert.equal(fake.registrations[0].path, '/dsh-amd-model-load')
+  assert.equal(fake.registrations[0].channel, '/dsh-amd-model-load')
   assert.equal(typeof fake.registrations[0].handler, 'function')
   fake.disposeAll()
 })
 
-await test('dispose 摘掉路由并停表', () => {
+await test('dispose 摘掉通道并停表', () => {
   const fake = fakeCtx()
   mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
   fake.flushInject()
   fake.disposeAll()
-  assert.equal(fake.registrations[0].disposed, true, 'dispose 后路由应被摘掉')
+  assert.equal(fake.registrations[0].disposed, true, 'dispose 后通道应被摘掉')
 })
 //#endregion
 
@@ -289,16 +243,10 @@ async function mounted() {
   return { fake, scope, handler }
 }
 
-await test('load 端点：200 + server-response 信封 + ok:true + value 四字段', async () => {
+await test('load 端点：ok:true + value 五字段', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'load'), res)
+  const result = await callRpc(handler, 'load')
 
-  assert.equal(res.statusCode, 200)
-  assert.equal(res.headers['content-type'], 'application/json')
-  const { envelope, result } = parseResult(res)
-  assert.equal(envelope.type, 'server-response')
-  assert.equal(envelope.rpcId, 'rpc-1')
   assert.equal(result.ok, true)
   // value 的形状就是 client 消费的契约
   const value = result.value
@@ -315,9 +263,7 @@ await test('load 端点：200 + server-response 信封 + ok:true + value 四字�
 
 await test('refresh 端点：强制刷一次后返回 ok:true', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), res)
-  const { result } = parseResult(res)
+  const result = await callRpc(handler, 'refresh')
   assert.equal(result.ok, true)
   // M3 起 refresh 同时刷负载与目录，返回 catalog 形状（含 groups）——
   // 因为设置页只消费 catalog，手动刷新必须让它看到新数据。
@@ -331,11 +277,8 @@ await test('refresh 端点：强制刷一次后返回 ok:true', async () => {
 
 await test('catalog 端点：返回分组结果，5 组 15 个模型、顺序与官方分类一致', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
+  const result = await callRpc(handler, 'catalog')
 
-  assert.equal(res.statusCode, 200)
-  const { result } = parseResult(res)
   assert.equal(result.ok, true)
   const value = result.value
   assert.deepEqual(
@@ -359,9 +302,8 @@ await test('catalog 端点：返回分组结果，5 组 15 个模型、顺序与
 
 await test('catalog 端点：12 个 FREE 徽章，3 个 Decision 模型无徽章', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const all = parseResult(res).result.value.groups.flatMap((g) => g.models)
+  const result = await callRpc(handler, 'catalog')
+  const all = result.value.groups.flatMap((g) => g.models)
   assert.equal(all.filter((m) => m.free).length, 12)
   const noBadge = all.filter((m) => !m.free).map((m) => m.id).sort()
   assert.deepEqual(noBadge, ['Clef', 'd3', 'd3-flash'])
@@ -370,9 +312,8 @@ await test('catalog 端点：12 个 FREE 徽章，3 个 Decision 模型无徽章
 
 await test('catalog 端点：组内按 utilization 升序，无负载数据的排在组末', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const groups = parseResult(res).result.value.groups
+  const result = await callRpc(handler, 'catalog')
+  const groups = result.value.groups
 
   for (const group of groups) {
     const withLoad = group.models.filter((m) => m.utilization !== null)
@@ -399,9 +340,8 @@ await test('catalog 端点：组内按 utilization 升序，无负载数据的�
 
 await test('catalog 端点：VLM 组的具体顺序（真实样本）', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const vlm = parseResult(res).result.value.groups.find((g) => g.label === 'VLM (Vision)')
+  const result = await callRpc(handler, 'catalog')
+  const vlm = result.value.groups.find((g) => g.label === 'VLM (Vision)')
   assert.deepEqual(vlm.models.map((m) => m.id), [
     'MiniCPM-V-4.7-35B-A3B', // 3.7%
     'Gemma-4-31B-IT', // 18.0%
@@ -429,9 +369,8 @@ await test('catalog 端点：目录未取到时仍有 fallback 分组（UI 不�
   )
   fake.flushInject()
   const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const value = parseResult(res).result.value
+  const result = await callRpc(handler, 'catalog')
+  const value = result.value
   assert.equal(value.source, 'fallback', '应标出数据源是 fallback')
   assert.equal(value.groups.length, 5, 'fallback 目录也有 5 组')
   assert.equal(value.groups.flatMap((g) => g.models).length, 15)
@@ -462,9 +401,8 @@ await test('catalog 端点：分组排序随负载快照变化（换一份负载
   )
   fake.flushInject()
   const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const vlm = parseResult(res).result.value.groups.find((g) => g.label === 'VLM (Vision)')
+  const result = await callRpc(handler, 'catalog')
+  const vlm = result.value.groups.find((g) => g.label === 'VLM (Vision)')
   // 原本 3.7% 的 MiniCPM-V-4.7-35B-A3B 现在 96.3%，应该排到后面
   assert.equal(vlm.models[0].id, 'DeepSeek-V4.1-Flash', `实际首位：${vlm.models[0].id}`)
   fake.disposeAll()
@@ -472,9 +410,7 @@ await test('catalog 端点：分组排序随负载快照变化（换一份负载
 
 await test('refresh 端点：同时刷负载与目录，返回 catalog 形状', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), res)
-  const { result } = parseResult(res)
+  const result = await callRpc(handler, 'refresh')
   assert.equal(result.ok, true)
   assert.ok(Array.isArray(result.value.groups), 'refresh 返回 catalog 形状（含 groups）')
   assert.equal(result.value.groups.length, 5)
@@ -486,9 +422,8 @@ section('M8 余额（balance 字段）')
 
 await test('catalog payload.balance available:true：字段齐全、resetTime 按时区换算、不陈旧', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const balance = parseResult(res).result.value.balance
+  const result = await callRpc(handler, 'catalog')
+  const balance = result.value.balance
   assert.equal(balance.available, true)
   assert.equal(balance.used, BALANCE_FIXTURE.daily_cost_used_usd)
   assert.equal(balance.limit, BALANCE_FIXTURE.daily_cost_limit_usd)
@@ -528,9 +463,8 @@ await test('凭据缺席（deps 不带 resolveKeyImpl）→ available:false + �
   fake.flushInject()
   await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const balance = parseResult(res).result.value.balance
+  const result = await callRpc(handler, 'catalog')
+  const balance = result.value.balance
   assert.equal(balance.available, false, '无 key → available:false')
   assert.equal(balance.reason, '未配置 API key')
   assert.equal(usageCalls.length, 0, '没 key 就不该发请求（无谓的 401 只是噪音）')
@@ -563,11 +497,12 @@ await test('凭据服务存在时走默认 resolveKey 路径（组合期 inject 
       },
     },
   })
+  // 放行启动期那次按「未配置」跳过的拉取，避免 refresh 复用它的 in-flight promise。
+  await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), res)
-  assert.equal(parseResult(res).result.ok, true)
-  const balance = parseResult(res).result.value.balance
+  const result = await callRpc(handler, 'refresh')
+  assert.equal(result.ok, true)
+  const balance = result.value.balance
   assert.ok(resolved > 0, '默认路径应经过注入捕获的 credentials.resolve')
   assert.equal(balance.available, true)
   assert.equal(balance.used, BALANCE_FIXTURE.daily_cost_used_usd)
@@ -584,9 +519,8 @@ await test('注入的 credentials 缺席时 ctx.get 兜底仍可用（旧宿主�
   fake.flushInject() // scope 无 credentials → 注入捕获为 null → 轮询期走 ctx.get 兜底
   await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), res)
-  const balance = parseResult(res).result.value.balance
+  const result = await callRpc(handler, 'catalog')
+  const balance = result.value.balance
   assert.equal(balance.available, true, 'ctx.get 兜底路径应能取到 key')
   fake.disposeAll()
 })
@@ -613,15 +547,13 @@ await test('余额失败保留旧值：先成功后 500 → available:true + 旧
   fake.flushInject()
   await new Promise((resolve) => setImmediate(resolve))
   const handler = fake.registrations[0].handler
-  const first = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'catalog'), first)
-  const good = parseResult(first).result.value.balance
+  const first = await callRpc(handler, 'catalog')
+  const good = first.value.balance
   assert.equal(good.available, true)
 
   // 手动刷新触发第二次拉取（这次失败）——payload 仍返回旧值
-  const second = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'refresh'), second)
-  const kept = parseResult(second).result.value.balance
+  const second = await callRpc(handler, 'refresh')
+  const kept = second.value.balance
   assert.equal(kept.available, true, '失败必须保留旧值（available 不翻面）')
   assert.equal(kept.used, good.used, 'used 保持上一次成功值')
   assert.equal(kept.remaining, good.remaining)
@@ -632,166 +564,35 @@ await test('余额失败保留旧值：先成功后 500 → available:true + 旧
 await test('凭据纪律：key 绝不出现在 RPC payload / 信封 / 任何回传字节里', async () => {
   const { fake, handler } = await mounted()
   for (const endpoint of ['load', 'catalog', 'refresh']) {
-    const res = fakeResponse()
-    await handler(rpcRequest('/dsh-amd-model-load', endpoint), res)
-    assert.ok(!res.body.includes(FAKE_KEY), `${endpoint} 的响应体不得含 key`)
-    assert.ok(!res.body.includes('Bearer'), `${endpoint} 的响应体不得含鉴权头形态`)
+    const result = await callRpc(handler, endpoint)
+    const body = JSON.stringify(result)
+    assert.ok(!body.includes(FAKE_KEY), `${endpoint} 的响应体不得含 key`)
+    assert.ok(!body.includes('Bearer'), `${endpoint} 的响应体不得含鉴权头形态`)
   }
   fake.disposeAll()
 })
 //#endregion
 
-await test('未知 method 不可能到达 handler（被 serve 的 endpoint 校验拦下）', async () => {
+await test('未知 endpoint → ok:false + unknown endpoint', async () => {
   const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'nope'), res)
-  const { result } = parseResult(res)
-  // 走到 handler 的 default 分支（因为 method 与 endpoint 都是 nope，校验通过）
+  const result = await callRpc(handler, 'nope')
   assert.equal(result.ok, false)
   assert.match(result.error.message, /unknown endpoint/)
   fake.disposeAll()
 })
 //#endregion
 
-//#region serve 的 HTTP 层校验
-section('serve 信封与传输校验')
+//#region 宿主兼容
+section('connection.rpc.handle 缺失时的降级')
 
-await test('method 与 endpoint 不符 → gateway/bad-request', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/dsh-amd-model-load/load',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId: 'x', method: 'refresh', payload: {} }),
-    }),
-    res,
-  )
-  const { envelope, result } = parseResult(res)
-  assert.equal(envelope.rpcId, 'x')
-  assert.equal(result.ok, false)
-  assert.equal(result.error.code, 'gateway/bad-request')
-  assert.match(result.error.message, /does not match endpoint/)
-  fake.disposeAll()
-})
-
-await test('非 POST → 404 not found', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(fakeRequest({ method: 'GET', url: '/dsh-amd-model-load/load' }), res)
-  assert.equal(res.statusCode, 404)
-  assert.equal(res.body, 'not found')
-  fake.disposeAll()
-})
-
-await test('路径不在通道下 → 404', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/other/load',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    }),
-    res,
-  )
-  assert.equal(res.statusCode, 404)
-  fake.disposeAll()
-})
-
-await test('content-type 不是 application/json → 415', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/dsh-amd-model-load/load',
-      headers: { 'content-type': 'text/plain' },
-      body: '{}',
-    }),
-    res,
-  )
-  assert.equal(res.statusCode, 415)
-  fake.disposeAll()
-})
-
-await test('content-type 带 charset 仍接受', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/dsh-amd-model-load/load',
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ type: 'client-request', rpcId: 'r', method: 'load', payload: {} }),
-    }),
-    res,
-  )
-  assert.equal(res.statusCode, 200)
-  assert.equal(parseResult(res).result.ok, true)
-  fake.disposeAll()
-})
-
-await test('body 不是 JSON → 400', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/dsh-amd-model-load/load',
-      headers: { 'content-type': 'application/json' },
-      body: 'not json',
-    }),
-    res,
-  )
-  assert.equal(res.statusCode, 400)
-  assert.equal(res.body, 'body is not JSON')
-  fake.disposeAll()
-})
-
-await test('信封 type 不对 → gateway/bad-request（rpcId 回填 invalid-request）', async () => {
-  const { fake, handler } = await mounted()
-  const res = fakeResponse()
-  await handler(
-    fakeRequest({
-      method: 'POST',
-      url: '/dsh-amd-model-load/load',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'server-response', method: 'load', payload: {} }),
-    }),
-    res,
-  )
-  const { envelope, result } = parseResult(res)
-  assert.equal(envelope.rpcId, 'invalid-request')
-  assert.equal(result.error.code, 'gateway/bad-request')
-  fake.disposeAll()
-})
-
-await test('requestRejection 返回 401 → 原样回写并 end', async () => {
+await test('scope.connection 没有 rpc.handle → 不抛，其余轮询器仍照常启动', async () => {
   const fake = fakeCtx()
   mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
   const scope = fake.flushInject()
-  scope.connection.requestRejection = () => 401
-  const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'load'), res)
-  assert.equal(res.statusCode, 401)
-  assert.equal(res.body, 'unauthorized')
-  fake.disposeAll()
-})
-
-await test('requestRejection 返回 403 → forbidden', async () => {
-  const fake = fakeCtx()
-  mod.apply(fake.ctx, { pollMs: 0, catalogPollMs: 0 }, { fetchImpl: OFFLINE_FETCH })
-  const scope = fake.flushInject()
-  scope.connection.requestRejection = () => 403
-  const handler = fake.registrations[0].handler
-  const res = fakeResponse()
-  await handler(rpcRequest('/dsh-amd-model-load', 'load'), res)
-  assert.equal(res.statusCode, 403)
-  assert.equal(res.body, 'forbidden')
+  scope.connection = {}
+  assert.doesNotThrow(() => {
+    for (const { cb } of fake.injects) cb(scope)
+  })
   fake.disposeAll()
 })
 //#endregion

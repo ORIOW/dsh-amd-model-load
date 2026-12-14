@@ -233,8 +233,19 @@ function mount(plugin, rpc, options = {}) {
   mini.reset()
   const registered = []
   const slotsInjected = []
+  const locale =
+    options.locale !== undefined
+      ? options.locale
+      : {
+          resolveText(text) {
+            if (typeof text === 'string') return text
+            if (text !== null && typeof text === 'object' && typeof text.en === 'string') return text.en
+            return null
+          },
+        }
   const ctx = {
     connection: rpc === undefined ? undefined : { rpc },
+    locale,
     slots: {
       inject(name, cb) {
         slotsInjected.push(name)
@@ -373,8 +384,8 @@ async function renderCard(plugin, mini, rpcResult) {
  *
  * 默认 props 是「AMD + option」——最常见的场景。需要测其他分支时传 `props`。
  */
-async function renderModelRow(plugin, mini, rpcResult, props = {}) {
-  const mounted = mount(plugin, { call: async () => rpcResult })
+async function renderModelRow(plugin, mini, rpcResult, props = {}, options = {}) {
+  const mounted = mount(plugin, { call: async () => rpcResult }, options)
   const merged = {
     provider: { id: 'amd', name: 'AMD' },
     model: { id: 'Qwen3.8-27B', name: 'Qwen3.8-27B' },
@@ -412,9 +423,9 @@ await test('信封 id 与 name 正确', () => {
   assert.equal(plugin.name, 'dsh-amd-model-load')
 })
 
-await test('inject 扩为 ["slots","connection"]', () => {
+await test('inject 为 ["slots","connection","locale"]', () => {
   // vm 里的数组来自另一个 realm，deepEqual 会因原型不同失败 ⇒ 比对内容
-  assert.equal(Array.from(plugin.inject).join(','), 'slots,connection')
+  assert.equal(Array.from(plugin.inject).join(','), 'slots,connection,locale')
 })
 
 await test('apply 注册进 plugins.row.config，key=<包名>#<行 id>，inject 仍是共享 store（不再有设置页）', () => {
@@ -450,6 +461,9 @@ await test('apply 同时注册进 conversation.input.model.label，id 与设置�
   assert.equal(spec.id, 'dsh-amd-model-load.modelrow')
   assert.notEqual(spec.id, 'dsh-amd-model-load', '两个 slot 的 id 不能相同')
   assert.equal(typeof Component, 'function')
+  const injected = spec.inject()
+  assert.equal(injected.store, mounted.settings.spec.inject().store, '模型行仍共用同一个 store')
+  assert.equal(typeof injected.resolveText, 'function', '模型行应拿到 locale.resolveText 用于解析角标文案')
 })
 
 /**
@@ -1112,69 +1126,142 @@ await test('**useSnapshot 在每个分支都被调用**（trigger 分支也必�
 console.log('\n# 模型选择行徽章：读数与容错')
 
 /**
- * 回归：**必须代内置 1017 插件渲染它的徽章**。
- *
- * 背景：我们以 `priority: -1` 抢占了 `conversation.input.model.label`，而内置
- * `@deepseek-ai/dsh-client-ui-deepseek-model-label-1017` 原本注册在这里（priority 0）。
- * single slot 同一时刻只有一个渲染者 ⇒ 我们赢了之后那个徽章就没人画了。
- * 用户明确要求保留，所以由我们代画。
- *
- * 判定条件必须与内置插件逐字一致（三个 AND）：
- *   provider.id ∈ {deepseek-account, deepseek-official}
- *   && model.id === "deepseek-flash"
- *   && model.name === "DeepSeek-V4.1-Flash"
+ * 兼容 DSH 0.3.0-rc.2：模型目录角标 `model.badge` 由宿主目录下发
+ * （固定 1017 插件已在 0.2.1-rc.2 移除）。我们覆盖了 single slot，因此必须
+ * 等价复刻宿主默认的「模型名 + 角标」渲染：
+ *   - 无角标：纯模型名；
+ *   - trigger：角标在名称前；menu / option：角标在名称后；
+ *   - 文字支持 LocalizedText，通过注入的 locale.resolveText 解析；
+ *   - tone → Tag 配色（info / success / warning / neutral）。
  */
-await test('**代渲染内置 1017 徽章**：命中三个条件时名字后出现 1017', async () => {
-  const { text, nodes } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
-    provider: { id: 'deepseek-official', name: 'DeepSeek' },
-    model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' },
-    placement: 'option',
-  })
-  assert.ok(text.includes('DeepSeek-V4.1-Flash'), `模型名必须可见，实际：${text}`)
-  assert.ok(text.includes('1017'), `必须出现 1017 徽章，实际：${text}`)
-  // 徽章是胶囊 span（borderRadius 999px），与负载徽章的点/百分比区分开
-  const badge = nodes.find((n) => n.type === 'span' && n.props.style && n.props.style.borderRadius === '999px')
-  assert.ok(badge !== undefined, '1017 徽章应是 borderRadius:999px 的胶囊')
-  assert.equal(badge.props.style.fontSize, '11px')
+await test('目录角标 model.badge：非 AMD 行保留宿主默认名称 + 角标（option 在名称后）', async () => {
+  const { text, nodes } = await renderModelRow(
+    plugin,
+    mini,
+    { ok: true, value: catalogValue() },
+    {
+      provider: { id: 'deepseek-official', name: 'DeepSeek' },
+      model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', badge: { text: '1017', tone: 'info' } },
+      placement: 'option',
+    },
+  )
+  assert.equal(text, 'DeepSeek-V4.1-Flash 1017', `名称后应跟目录角标，实际：${text}`)
+  const badge = nodes.find(
+    (n) => n.type === 'span' && n.props.style && n.props.style.borderRadius === '999px' && n.props.style.fontSize === '11px',
+  )
+  assert.ok(badge !== undefined, '目录角标应是 11px 的胶囊 span')
   assert.equal(badge.props.style.fontWeight, 500)
+  assert.ok(
+    String(badge.props.style.background).includes('--dsw-alias-state-business-primary'),
+    `info tone 应使用 business-primary 主题 token，实际：${badge.props.style.background}`,
+  )
+  assert.equal(badge.props.style.color, 'var(--dsw-alias-state-business-primary)')
 })
 
-await test('1017 徽章：三个条件缺一个都不出现', async () => {
+await test('目录角标 model.badge：trigger 在名称前、menu 在名称后（与宿主 ModelSelect fallback 一致）', async () => {
+  const propsBase = {
+    provider: { id: 'deepseek-official', name: 'DeepSeek' },
+    model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', badge: { text: '1017', tone: 'info' } },
+  }
+  const trigger = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, { ...propsBase, placement: 'trigger' })
+  assert.equal(trigger.text, '1017 DeepSeek-V4.1-Flash', `trigger 角标应在名称前，实际：${trigger.text}`)
+  const menu = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, { ...propsBase, placement: 'menu' })
+  assert.equal(menu.text, 'DeepSeek-V4.1-Flash 1017', `menu 角标应在名称后，实际：${menu.text}`)
+})
+
+await test('目录角标 model.badge：LocalizedText 通过注入的 locale.resolveText 解析', async () => {
+  const locale = {
+    resolveText(text) {
+      if (typeof text === 'string') return text
+      if (text !== null && typeof text === 'object' && typeof text.zh === 'string') return text.zh
+      return null
+    },
+  }
+  const { text } = await renderModelRow(
+    plugin,
+    mini,
+    { ok: true, value: catalogValue() },
+    {
+      provider: { id: 'deepseek-official', name: 'DeepSeek' },
+      model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', badge: { text: { en: '1017', zh: '一零一七' }, tone: 'success' } },
+      placement: 'option',
+    },
+    { locale },
+  )
+  assert.equal(text, 'DeepSeek-V4.1-Flash 一零一七')
+})
+
+await test('目录角标 model.badge：locale 服务缺席时退回本地解析（en 回退）且 tone 配色正确', async () => {
+  const { text, nodes } = await renderModelRow(
+    plugin,
+    mini,
+    { ok: true, value: catalogValue() },
+    {
+      provider: { id: 'tencent', name: 'Tencent' },
+      model: { id: 'hunyuan', name: 'Hunyuan', badge: { text: { en: 'Beta', zh: '测试' }, tone: 'warning' } },
+      placement: 'option',
+    },
+    { locale: null },
+  )
+  assert.equal(text, 'Hunyuan Beta')
+  const badge = nodes.find((n) => n.type === 'span' && n.props.style && n.props.style.borderRadius === '999px')
+  assert.ok(badge !== undefined)
+  assert.ok(
+    String(badge.props.style.background).includes('--dsw-alias-state-warn-primary) 12%'),
+    `warning tone 应使用 12% warn token 底色，实际：${badge.props.style.background}`,
+  )
+  assert.equal(badge.props.style.color, 'var(--dsw-alias-state-warn-primary)')
+})
+
+await test('目录角标 model.badge：AMD option 行顺序为「名称 → 角标 → 负载 chip」', async () => {
+  const { text } = await renderModelRow(
+    plugin,
+    mini,
+    { ok: true, value: catalogValue() },
+    {
+      provider: { id: 'amd', name: 'AMD' },
+      model: { id: 'Qwen3.8-27B', name: 'Qwen3.8-27B', badge: { text: 'Free', tone: 'success' } },
+      placement: 'option',
+    },
+  )
+  const nameAt = text.indexOf('Qwen3.8-27B')
+  const badgeAt = text.indexOf('Free')
+  const chipAt = text.indexOf('20.1%')
+  assert.ok(nameAt !== -1 && badgeAt !== -1 && chipAt !== -1, `三段内容都应出现，实际：${text}`)
+  assert.ok(nameAt < badgeAt && badgeAt < chipAt, `顺序应为名称→角标→chip，实际：${text}`)
+})
+
+await test('目录角标：畸形 badge 不崩、不渲染脏文案', async () => {
   const cases = [
-    { provider: { id: 'deepseek-account' }, model: { id: 'deepseek-flash', name: 'Wrong-Name' }, why: 'name 不符' },
-    { provider: { id: 'deepseek-account' }, model: { id: 'other-model', name: 'DeepSeek-V4.1-Flash' }, why: 'id 不符' },
-    { provider: { id: 'amd' }, model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' }, why: 'provider 不是官方' },
-    { provider: { id: 'tencent' }, model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' }, why: 'provider 不是官方' },
+    { badge: null, expected: 'Model' },
+    { badge: 'not-an-object', expected: 'Model' },
+    { badge: { text: null, tone: 'info' }, expected: 'Model' },
+    { badge: { text: { zh: '无英文' }, tone: 'info' }, expected: 'Model' },
   ]
   for (const c of cases) {
-    const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
-      provider: c.provider,
-      model: c.model,
-      placement: 'option',
-    })
-    assert.ok(!text.includes('1017'), `${c.why} 时不应出现 1017，实际：${text}`)
+    const { text } = await renderModelRow(
+      plugin,
+      mini,
+      { ok: true, value: catalogValue() },
+      {
+        provider: { id: 'tencent', name: 'Tencent' },
+        model: { id: 'model', name: 'Model', badge: c.badge },
+        placement: 'option',
+      },
+      { locale: null },
+    )
+    assert.equal(text, c.expected, `畸形 badge=${JSON.stringify(c.badge)} 应只显示模型名`)
   }
 })
 
-await test('1017 徽章：trigger / menu 等非 option 位置也要保留（内置插件在所有位置都渲染它）', async () => {
-  for (const placement of ['trigger', 'menu']) {
-    const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
-      provider: { id: 'deepseek-official' },
-      model: { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' },
-      placement,
-    })
-    assert.ok(text.includes('DeepSeek-V4.1-Flash'), `${placement} 下模型名可见`)
-    assert.ok(text.includes('1017'), `${placement} 下也应保留 1017 徽章（内置插件行为），实际：${text}`)
-  }
-})
-
-await test('AMD 模型不会被误加 1017 徽章', async () => {
+await test('AMD 模型没有目录角标时仍是纯模型名 + 负载 chip', async () => {
   const { text } = await renderModelRow(plugin, mini, { ok: true, value: catalogValue() }, {
     provider: { id: 'amd' },
     model: { id: 'DeepSeek-V4.1-Flash', name: 'DeepSeek-V4.1-Flash' },
     placement: 'option',
   })
-  assert.ok(!text.includes('1017'), `AMD 的 DeepSeek-V4.1-Flash 不应有 1017（id 不是 deepseek-flash），实际：${text}`)
+  assert.ok(text.includes('DeepSeek-V4.1-Flash'), `模型名可见，实际：${text}`)
+  assert.ok(text.includes('100.0%'), `负载 chip 仍在，实际：${text}`)
 })
 
 
@@ -1383,8 +1470,8 @@ await test('样式：18px 胶囊 chip（inline-flex + inset 描边 + nowrap）�
   // 缺 token 时回退 light-dark()，保证深浅两套主题都有可见的字色。
   assert.equal(
     text.props.style.color,
-    'var(--sys-color-on-surface, light-dark(#1f2328, #ffffff))',
-    '文本用具名 token（on-surface，深色模式为白），不再 opacity 压灰',
+    'var(--dsw-alias-label-primary, var(--sys-color-on-surface, light-dark(#1f2328, #ffffff)))',
+    '文本优先用 DSH 0.3.0-rc.2 的 label-primary token，再回退旧 on-surface / light-dark()',
   )
   assert.ok(
     !String(text.props.style.color).includes('on-surface-subtle'),
@@ -1602,7 +1689,7 @@ await test('option+amd 分支抛错时降级为纯模型名（防宿主 abdicate
   )
 })
 
-await test('trigger 布局只输出纯模型名（收起按钮不显示负载，也不显示 1017）', async () => {
+await test('trigger 布局只输出宿主默认标签（不显示负载 chip）', async () => {
   const mounted = mount(plugin, { call: async () => ({ ok: true, value: catalogValue() }) })
   const tree = await mini.render(mounted.modelRow.Component, {
     provider: { id: 'apigoto', name: 'API' },
@@ -1611,9 +1698,23 @@ await test('trigger 布局只输出纯模型名（收起按钮不显示负载，
     selected: true,
     ...mounted.modelRow.spec.inject(),
   })
-  // trigger 是收起状态的按钮：只出模型名（1017 只在 option 行代渲染）。
+  // trigger 是收起状态的按钮：只出模型名（无角标时是纯文本），不显示负载 chip。
   assert.equal(tree, 'DeepSeek-V4.1-Flash', `trigger 应只返回纯模型名，实际：${JSON.stringify(tree)}`)
   mini.unmount()
+})
+
+await test('apply 入口日志记录 connection / locale 状态（新增依赖便于真机排查）', () => {
+  const captured = captureConsole()
+  try {
+    mount(plugin, { call: async () => ({ ok: true, value: null }) })
+  } finally {
+    captured.restore()
+  }
+  const mountLog = captured.logCalls.find((line) => line.includes('[amd-model-load]') && line.includes('apply:'))
+  assert.ok(mountLog !== undefined, '应有 apply 入口日志')
+  assert.ok(mountLog.includes('connection=在位'), `实际：${mountLog}`)
+  assert.ok(mountLog.includes('locale=在位'), `实际：${mountLog}`)
+  assert.ok(captured.logCalls.some((line) => line.includes('slots.register ← conversation.input.model.label 成功')))
 })
 
 

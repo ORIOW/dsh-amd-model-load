@@ -52,15 +52,16 @@ function fakeCtx() {
     registrations,
     flushInject() {
       const scope = {
-        connection: { requestRejection: () => undefined },
-        webServer: {
-          register(spec) {
-            registrations.push(spec)
-            return () => {
-              spec.disposed = true
-            }
+        connection: {
+          rpc: {
+            handle(channel, handler) {
+              const reg = { channel, handler }
+              registrations.push(reg)
+              return () => {}
+            },
           },
         },
+        webServer: { register() { throw new Error('不应直接调用 webServer.register') } },
         effect(fn, label) {
           effects.push({ label, disposer: fn() })
         },
@@ -73,46 +74,8 @@ function fakeCtx() {
   }
 }
 
-function fakeRequest(url, body) {
-  return {
-    method: 'POST',
-    url,
-    headers: { 'content-type': 'application/json' },
-    socket: { remoteAddress: '127.0.0.1' },
-    async *[Symbol.asyncIterator]() {
-      yield Buffer.from(body, 'utf8')
-    },
-    destroy() {},
-  }
-}
-
-function fakeResponse() {
-  return {
-    statusCode: null,
-    headers: null,
-    body: '',
-    writeHead(status, headers) {
-      this.statusCode = status
-      this.headers = headers ?? null
-    },
-    end(body) {
-      if (typeof body === 'string') this.body = body
-    },
-    on() {},
-    off() {},
-  }
-}
-
 async function call(handler, method) {
-  const res = fakeResponse()
-  await handler(
-    fakeRequest(
-      `/dsh-amd-model-load/${method}`,
-      JSON.stringify({ type: 'client-request', rpcId: 'e2e-1', method, payload: {} }),
-    ),
-    res,
-  )
-  return { status: res.statusCode, envelope: JSON.parse(res.body) }
+  return handler(method, {}, new AbortController().signal, {})
 }
 //#endregion
 
@@ -137,13 +100,10 @@ const second = await call(handler, 'catalog')
 const cacheLatency = Date.now() - t1
 console.log(`[e2e] catalog 读缓存耗时 ${cacheLatency}ms`)
 
-//#region 断言：信封
-assert.equal(first.status, 200)
-assert.equal(first.envelope.type, 'server-response')
-assert.equal(first.envelope.rpcId, 'e2e-1')
-assert.equal(first.envelope.result.ok, true)
+//#region 断言：RPC 结果信封
+assert.equal(first.ok, true)
 
-const value = second.envelope.result.value
+const value = second.value
 assert.equal(typeof value.ts, 'number', '目录 ts 应是成功时刻的毫秒时间戳')
 assert.equal(typeof value.stale, 'boolean')
 assert.equal(typeof value.loadTs, 'number', '负载 ts 应有值')
@@ -215,7 +175,7 @@ for (const group of value.groups) {
 const t2 = Date.now()
 const loadOnly = await call(handler, 'load')
 const loadLatency = Date.now() - t2
-assert.equal(loadOnly.envelope.result.ok, true)
+assert.equal(loadOnly.ok, true)
 assert.ok(loadLatency < 1000, `load 读缓存应 <1s，实际 ${loadLatency}ms`)
 assert.ok(cacheLatency < 1000, `catalog 读缓存应 <1s，实际 ${cacheLatency}ms`)
 //#endregion
@@ -226,7 +186,7 @@ const sample = {
   upstreamRoundTripMs: elapsed,
   catalogReadLatencyMs: cacheLatency,
   loadReadLatencyMs: loadLatency,
-  responseEnvelope: second.envelope,
+  responseEnvelope: { type: 'server-response', rpcId: 'e2e-1', result: second },
   groupSummary: value.groups.map((g) => ({ label: g.label, count: g.models.length })),
 }
 const out = join(root, 'test', 'e2e-sample.json')
